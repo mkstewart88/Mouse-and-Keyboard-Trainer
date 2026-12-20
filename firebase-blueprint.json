@@ -1,0 +1,170 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private player profile storing callsign preferences and highest unlocked level per training mode.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the player."
+        },
+        "callsign": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^[A-Za-z0-9 _\\-]+$",
+          "description": "Public retro arcade callsign shown on leaderboards."
+        },
+        "targetHighestLevel": {
+          "type": "integer",
+          "description": "Highest unlocked level in Target Blitz."
+        },
+        "mazeHighestLevel": {
+          "type": "integer",
+          "description": "Highest unlocked level in Shift Maze."
+        },
+        "vectorHighestLevel": {
+          "type": "integer",
+          "description": "Highest unlocked level in Vector Rush."
+        },
+        "crossfireHighestLevel": {
+          "type": "integer",
+          "description": "Highest unlocked level in Crossfire."
+        },
+        "keystoneHighestLevel": {
+          "type": "integer",
+          "description": "Highest unlocked level in Keystone."
+        },
+        "apexHighestLevel": {
+          "type": "integer",
+          "description": "Highest unlocked level in Apex Ops."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "callsign",
+        "targetHighestLevel",
+        "mazeHighestLevel",
+        "vectorHighestLevel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public personal-best score entry for one arcade mode. Contains zero PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the score owner."
+        },
+        "callsign": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^[A-Za-z0-9 _\\-]+$",
+          "description": "Arcade callsign displayed on the global leaderboard."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["target", "maze", "vector", "crossfire", "keystone", "apex"],
+          "description": "Arcade mode identifier."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Best score achieved in this mode."
+        },
+        "level": {
+          "type": "integer",
+          "description": "Highest level reached in the recorded run."
+        },
+        "precisionMetric": {
+          "type": "integer",
+          "description": "Primary skill readout (accuracy percentage or average reaction ms)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the entry was first recorded."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest score update."
+        }
+      },
+      "required": [
+        "userId",
+        "callsign",
+        "mode",
+        "score",
+        "level",
+        "precisionMetric",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-only player profile and level unlock state."
+    },
+    "/leaderboard_target/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Global Target Blitz (Mouse Aim) high scores, one personal-best document per player."
+    },
+    "/leaderboard_maze/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Global Shift Maze (WASD Navigation) high scores, one personal-best document per player."
+    },
+    "/leaderboard_vector/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Global Vector Rush (8-Direction Speed Rounds) high scores, one personal-best document per player."
+    },
+    "/leaderboard_crossfire/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Global Crossfire (WASD Dodge + Mouse Aim) high scores, one personal-best document per player."
+    },
+    "/leaderboard_keystone/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Global Keystone (WASD + Action Key Combos) high scores, one personal-best document per player."
+    },
+    "/leaderboard_apex/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Global Apex Ops (Full Dual-Hand Tactical Arena) high scores, one personal-best document per player."
+    }
+  }
+}

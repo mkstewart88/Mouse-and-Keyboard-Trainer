@@ -1,0 +1,284 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all access by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidCallsign(name) {
+      return name is string
+        && name.size() >= 2
+        && name.size() <= 16
+        && name.matches('^[A-Za-z0-9 _\\-]+$');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'callsign',
+          'targetHighestLevel',
+          'mazeHighestLevel',
+          'vectorHighestLevel',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'callsign',
+          'targetHighestLevel',
+          'mazeHighestLevel',
+          'vectorHighestLevel',
+          'crossfireHighestLevel',
+          'keystoneHighestLevel',
+          'apexHighestLevel',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidCallsign(data.callsign)
+        && data.targetHighestLevel is int
+        && data.targetHighestLevel >= 1
+        && data.targetHighestLevel <= 99
+        && data.mazeHighestLevel is int
+        && data.mazeHighestLevel >= 1
+        && data.mazeHighestLevel <= 99
+        && data.vectorHighestLevel is int
+        && data.vectorHighestLevel >= 1
+        && data.vectorHighestLevel <= 99
+        && (!('crossfireHighestLevel' in data) || (data.crossfireHighestLevel is int && data.crossfireHighestLevel >= 1 && data.crossfireHighestLevel <= 99))
+        && (!('keystoneHighestLevel' in data) || (data.keystoneHighestLevel is int && data.keystoneHighestLevel >= 1 && data.keystoneHighestLevel <= 99))
+        && (!('apexHighestLevel' in data) || (data.apexHighestLevel is int && data.apexHighestLevel >= 1 && data.apexHighestLevel <= 99))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, userId, expectedMode) {
+      return data.keys().hasAll([
+          'userId',
+          'callsign',
+          'mode',
+          'score',
+          'level',
+          'precisionMetric',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'callsign',
+          'mode',
+          'score',
+          'level',
+          'precisionMetric',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId.size() >= 1
+        && data.userId.size() <= 128
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidCallsign(data.callsign)
+        && data.mode is string
+        && data.mode.size() >= 1
+        && data.mode.size() <= 16
+        && data.mode == expectedMode
+        && data.score is int
+        && data.score >= 1
+        && data.score <= 10000000
+        && data.level is int
+        && data.level >= 1
+        && data.level <= 99
+        && data.precisionMetric is int
+        && data.precisionMetric >= 0
+        && data.precisionMetric <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function canUpdateLeaderboardEntry(userId, expectedMode) {
+      return isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidLeaderboardEntry(incoming(), userId, expectedMode)
+        && incoming().userId == existing().userId
+        && incoming().mode == existing().mode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Record higher score
+          (
+            incoming().score >= existing().score
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'score',
+              'level',
+              'precisionMetric',
+              'callsign',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Action: Update callsign only
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'callsign',
+              'updatedAt'
+            ])
+          )
+        );
+    }
+
+    // Owner-only private player profile
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update callsign
+          incoming().diff(existing()).affectedKeys().hasOnly(['callsign', 'updatedAt'])
+          ||
+          // Action: Unlock higher levels
+          (
+            incoming().targetHighestLevel >= existing().targetHighestLevel
+            && incoming().mazeHighestLevel >= existing().mazeHighestLevel
+            && incoming().vectorHighestLevel >= existing().vectorHighestLevel
+            && (!('crossfireHighestLevel' in existing()) || ('crossfireHighestLevel' in incoming() && incoming().crossfireHighestLevel >= existing().crossfireHighestLevel))
+            && (!('keystoneHighestLevel' in existing()) || ('keystoneHighestLevel' in incoming() && incoming().keystoneHighestLevel >= existing().keystoneHighestLevel))
+            && (!('apexHighestLevel' in existing()) || ('apexHighestLevel' in incoming() && incoming().apexHighestLevel >= existing().apexHighestLevel))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'targetHighestLevel',
+              'mazeHighestLevel',
+              'vectorHighestLevel',
+              'crossfireHighestLevel',
+              'keystoneHighestLevel',
+              'apexHighestLevel',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Global Target Blitz leaderboard (public, zero PII)
+    match /leaderboard_target/{userId} {
+      allow get: if isValidId(userId) && resource.data.score > 0;
+      allow list: if resource.data.score > 0;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidLeaderboardEntry(incoming(), userId, 'target')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if canUpdateLeaderboardEntry(userId, 'target');
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Global Shift Maze leaderboard (public, zero PII)
+    match /leaderboard_maze/{userId} {
+      allow get: if isValidId(userId) && resource.data.score > 0;
+      allow list: if resource.data.score > 0;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidLeaderboardEntry(incoming(), userId, 'maze')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if canUpdateLeaderboardEntry(userId, 'maze');
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Global Vector Rush leaderboard (public, zero PII)
+    match /leaderboard_vector/{userId} {
+      allow get: if isValidId(userId) && resource.data.score > 0;
+      allow list: if resource.data.score > 0;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidLeaderboardEntry(incoming(), userId, 'vector')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if canUpdateLeaderboardEntry(userId, 'vector');
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Global Crossfire leaderboard (public, zero PII)
+    match /leaderboard_crossfire/{userId} {
+      allow get: if isValidId(userId) && resource.data.score > 0;
+      allow list: if resource.data.score > 0;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidLeaderboardEntry(incoming(), userId, 'crossfire')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if canUpdateLeaderboardEntry(userId, 'crossfire');
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Global Keystone leaderboard (public, zero PII)
+    match /leaderboard_keystone/{userId} {
+      allow get: if isValidId(userId) && resource.data.score > 0;
+      allow list: if resource.data.score > 0;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidLeaderboardEntry(incoming(), userId, 'keystone')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if canUpdateLeaderboardEntry(userId, 'keystone');
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Global Apex Ops leaderboard (public, zero PII)
+    match /leaderboard_apex/{userId} {
+      allow get: if isValidId(userId) && resource.data.score > 0;
+      allow list: if resource.data.score > 0;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidLeaderboardEntry(incoming(), userId, 'apex')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if canUpdateLeaderboardEntry(userId, 'apex');
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+  }
+}
