@@ -1,10 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  FPS_FRAG_SPEC,
+  FPS_WEAPONS,
   KEYSTONE_ACTIONS,
   KEYSTONE_COMBOS,
   MAZE_CLEAN_RUN_BONUS,
+  buildCrouchBunkerLayout,
+  buildJumpStairPitLayout,
+  canDamageFpsTarget,
   computeErraticVelocity,
+  computeFpsTargetOffset,
   didPassLevel,
   evaluateKeystoneInput,
   evaluateVectorInput,
@@ -12,6 +18,8 @@ import {
   getApexLevelConfig,
   getCrossfireLevelConfig,
   getDirectionFromHeldKeys,
+  getFpsLevelConfig,
+  getFpsMovePatternForLevel,
   getKeystoneLevelConfig,
   getMazeLevelConfig,
   getOppositeDirection,
@@ -23,10 +31,13 @@ import {
   isCellSolid,
   isMazeSolvableIgnoringGates,
   isRealTargetKind,
+  isSegmentBlockedByBoxes,
   pickKeystonePrompt,
   pickNextDirection,
   scoreApexHit,
   scoreCrossfireHit,
+  scoreFpsCourseCompletion,
+  scoreFpsHit,
   scoreKeystoneInput,
   scoreMazeClear,
   scoreTargetHit,
@@ -300,3 +311,173 @@ test('Apex Ops scales clip/hazards cleanly and rewards focus and moving precisio
   assert.ok(focused.points > plain.points);
   assert.ok(focusedMoving.points > focused.points);
 });
+
+test('FPS Range unlocks weapons across L1-L4, enforces strict color/shape damage, and scales movement + speed/accuracy score', () => {
+  const l1 = getFpsLevelConfig(1);
+  const l2 = getFpsLevelConfig(2);
+  const l3 = getFpsLevelConfig(3);
+  const l4 = getFpsLevelConfig(4);
+
+  // Level 1: Carbine only + crouch & jump
+  assert.deepEqual(l1.allowedWeapons, [1]);
+  assert.equal(l1.hasFrag, false);
+  assert.equal(l1.shotgunCount, 0);
+  assert.equal(l1.sniperCount, 0);
+  assert.equal(l1.fragCount, 0);
+  assert.ok(l1.crouchCount > 0 && l1.jumpCount > 0);
+
+  // Level 2: adds Shotgun
+  assert.deepEqual(l2.allowedWeapons, [1, 2]);
+  assert.equal(l2.hasFrag, false);
+  assert.ok(l2.shotgunCount > 0);
+  assert.equal(l2.sniperCount, 0);
+
+  // Level 3: adds Sniper
+  assert.deepEqual(l3.allowedWeapons, [1, 2, 3]);
+  assert.equal(l3.hasFrag, false);
+  assert.ok(l3.shotgunCount > 0 && l3.sniperCount > 0);
+
+  // Level 4: adds Frag
+  assert.deepEqual(l4.allowedWeapons, [1, 2, 3]);
+  assert.equal(l4.hasFrag, true);
+  assert.ok(l4.fragCount > 0 && l4.crouchCount > 0 && l4.jumpCount > 0);
+  assert.ok(l4.moveSpeedMult > l1.moveSpeedMult);
+
+  // Shapes & colors match 4 distinct classes
+  assert.equal(FPS_WEAPONS[1].shape, 'triangle');
+  assert.equal(FPS_WEAPONS[1].colorName, 'YELLOW');
+  assert.equal(FPS_WEAPONS[2].shape, 'circle');
+  assert.equal(FPS_WEAPONS[2].colorName, 'BLUE');
+  assert.equal(FPS_WEAPONS[3].shape, 'square');
+  assert.equal(FPS_WEAPONS[3].colorName, 'GREEN');
+  assert.equal(FPS_FRAG_SPEC.shape, 'pentagon');
+  assert.equal(FPS_FRAG_SPEC.colorName, 'RED');
+
+  // Strict weapon-only damage checks (even Carbine targets only take [1] Carbine)
+  assert.equal(canDamageFpsTarget('carbine', 1).allowed, true);
+  assert.equal(canDamageFpsTarget('carbine', 2).allowed, false);
+  assert.equal(canDamageFpsTarget('carbine', 'frag').allowed, false);
+  assert.equal(canDamageFpsTarget('shotgun', 2).allowed, true);
+  assert.equal(canDamageFpsTarget('shotgun', 1).allowed, false);
+  assert.equal(canDamageFpsTarget('sniper', 3).allowed, true);
+  assert.equal(canDamageFpsTarget('sniper', 1).allowed, false);
+  assert.equal(canDamageFpsTarget('frag', 'frag').allowed, true);
+  assert.equal(canDamageFpsTarget('frag', 2).allowed, false);
+
+  // Harder movement patterns on higher levels
+  assert.equal(getFpsMovePatternForLevel(1, 0, 'carbine'), 'static');
+  assert.equal(getFpsMovePatternForLevel(3, 0, 'carbine'), 'figure8');
+  assert.equal(getFpsMovePatternForLevel(4, 0, 'carbine'), 'weave');
+  assert.equal(getFpsMovePatternForLevel(5, 0, 'carbine'), 'orbit');
+
+  const off = computeFpsTargetOffset('figure8', 1.1, 0.3, 1.5, 0.7, 1.5);
+  assert.ok(Math.abs(off.dx) > 0 || Math.abs(off.dy) > 0);
+
+  const hit = scoreFpsHit({
+    bullseyeNorm: 0.1,
+    distanceMeters: 15,
+    weaponId: 1,
+    targetKind: 'carbine',
+    streak: 1,
+  });
+  assert.ok(hit.points > 0);
+
+  const fastHighAcc = scoreFpsCourseCompletion({
+    clearedAll: true,
+    accuracyPercent: 95,
+    timeRemainingSec: 32,
+  });
+  const slowSameAcc = scoreFpsCourseCompletion({
+    clearedAll: true,
+    accuracyPercent: 95,
+    timeRemainingSec: 12,
+  });
+  const fastLowAcc = scoreFpsCourseCompletion({
+    clearedAll: true,
+    accuracyPercent: 45,
+    timeRemainingSec: 32,
+  });
+  assert.ok(fastHighAcc.timeBonus > slowSameAcc.timeBonus);
+  assert.ok(fastHighAcc.accuracyBonus > fastLowAcc.accuracyBonus);
+  assert.ok(fastHighAcc.totalBonus > slowSameAcc.totalBonus);
+});
+
+test('FPS crouch bunker blocks all exterior and standing sightlines while permitting crouched interior shots', () => {
+  for (const sideDir of [1, -1] as const) {
+    const bunker = buildCrouchBunkerLayout(-15.2, -7.5, sideDir);
+    const t = bunker.target;
+    const r = t.radius * 1.15;
+    const samplePoints = [
+      t,
+      { x: t.x - r, y: t.y, z: t.z },
+      { x: t.x + r, y: t.y, z: t.z },
+      { x: t.x, y: t.y + r, z: t.z },
+      { x: t.x, y: t.y - r * 0.8, z: t.z },
+      { x: t.x, y: t.y, z: t.z - r },
+      { x: t.x, y: t.y, z: t.z + r },
+    ];
+
+    const exteriorViewpoints = [
+      { x: -15.2, y: 1.65, z: -2.0 }, // standing directly outside tunnel
+      { x: -15.2, y: 0.95, z: -4.0 }, // crouched outside tunnel looking in
+      { x: -15.2 - 1.1 * sideDir, y: 0.95, z: -5.5 }, // crouched extreme diagonal outside lip
+      { x: -15.2 + 4.1 * sideDir, y: 1.65, z: 4.0 }, // standing directly downrange in front
+      { x: -15.2 + 4.1 * sideDir, y: 4.2, z: 5.0 }, // elevated platform far outside
+      { x: -15.2 + 12 * sideDir, y: 1.65, z: -9.25 }, // side flank
+      { x: -15.2 + 2 * sideDir, y: 1.65, z: -20.0 }, // rear flank
+    ];
+
+    for (const eye of exteriorViewpoints) {
+      for (const pt of samplePoints) {
+        assert.equal(
+          isSegmentBlockedByBoxes(eye, pt, bunker.boxes),
+          true,
+          `Expected exterior ray (${eye.x},${eye.y},${eye.z}) -> (${pt.x},${pt.y},${pt.z}) to be blocked (sideDir=${sideDir})`,
+        );
+      }
+    }
+
+    // Crouched inside past the corner must have clear line of sight
+    const crouchedInside = { x: -15.2 + 0.4 * sideDir, y: 0.95, z: -10.5 };
+    assert.equal(isSegmentBlockedByBoxes(crouchedInside, t, bunker.boxes), false);
+  }
+});
+
+test('FPS jump stair pit blocks all ground and mid-stair sightlines and clears from the top stair landing', () => {
+  const pit = buildJumpStairPitLayout(14.5, -5.5);
+  const t = pit.target;
+  const r = t.radius * 1.15;
+  const samplePoints = [
+    t,
+    { x: t.x - r, y: t.y, z: t.z },
+    { x: t.x + r, y: t.y, z: t.z },
+    { x: t.x, y: t.y + r, z: t.z },
+    { x: t.x, y: t.y, z: t.z - r },
+    { x: t.x, y: t.y, z: t.z + r },
+  ];
+
+  const nonTopViewpoints = [
+    { x: 14.5, y: 1.65, z: 4.0 }, // standing on ground in front
+    { x: 14.5, y: 3.33, z: -1.2 }, // max ground jump apex just outside stairs
+    { x: 14.5, y: 2.53, z: -2.7 }, // standing on Step 1
+    { x: 14.5, y: 3.39, z: -4.2 }, // standing on Step 2
+    { x: 8.0, y: 3.33, z: -9.15 }, // max ground jump on left flank
+    { x: 20.5, y: 3.33, z: -9.15 }, // max ground jump on right flank
+    { x: 14.5, y: 3.33, z: -18.0 }, // max ground jump behind pit
+  ];
+
+  for (const eye of nonTopViewpoints) {
+    for (const pt of samplePoints) {
+      assert.equal(
+        isSegmentBlockedByBoxes(eye, pt, pit.boxes),
+        true,
+        `Expected non-landing ray (${eye.x},${eye.y},${eye.z}) -> (${pt.x},${pt.y},${pt.z}) to be blocked`,
+      );
+    }
+  }
+
+  // Standing on the 2.60m top landing (eye = 2.60 + 1.65 = 4.25m) overlooks the pit cleanly
+  const topLandingEye = { x: 14.5, y: 4.25, z: -5.85 };
+  assert.equal(isSegmentBlockedByBoxes(topLandingEye, t, pit.boxes), false);
+});
+

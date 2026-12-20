@@ -6,6 +6,7 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -19,6 +20,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './config';
 import {
+  ALL_GAME_MODES,
   clampLevel,
   clampPrecisionMetric,
   clampScore,
@@ -30,53 +32,8 @@ import {
 } from './validation';
 import type { LeaderboardRecord, PlayerProgress } from '../game/types';
 
-const LOCAL_STORAGE_KEY = 'input_arcade_progress_v1';
-
-// Deterministic arcade cabinet house records so leaderboards have clear benchmarks even before players post runs.
-const HOUSE_RECORDS: Record<GameMode, LeaderboardRecord[]> = {
-  target: [
-    { id: 'house_t1', userId: 'house_t1', callsign: 'VEX-99', mode: 'target', score: 9420, level: 5, precisionMetric: 94, isHouseRecord: true },
-    { id: 'house_t2', userId: 'house_t2', callsign: 'KIRA_ARC', mode: 'target', score: 7850, level: 4, precisionMetric: 91, isHouseRecord: true },
-    { id: 'house_t3', userId: 'house_t3', callsign: 'DOT-MATRIX', mode: 'target', score: 6120, level: 3, precisionMetric: 87, isHouseRecord: true },
-    { id: 'house_t4', userId: 'house_t4', callsign: 'CADET-04', mode: 'target', score: 3940, level: 2, precisionMetric: 82, isHouseRecord: true },
-    { id: 'house_t5', userId: 'house_t5', callsign: 'ROOKIE-1', mode: 'target', score: 2250, level: 1, precisionMetric: 76, isHouseRecord: true },
-  ],
-  maze: [
-    { id: 'house_m1', userId: 'house_m1', callsign: 'RUNNER-X', mode: 'maze', score: 4280, level: 5, precisionMetric: 14, isHouseRecord: true },
-    { id: 'house_m2', userId: 'house_m2', callsign: 'PHASE-7', mode: 'maze', score: 3610, level: 4, precisionMetric: 17, isHouseRecord: true },
-    { id: 'house_m3', userId: 'house_m3', callsign: 'WASD-PRO', mode: 'maze', score: 2940, level: 3, precisionMetric: 19, isHouseRecord: true },
-    { id: 'house_m4', userId: 'house_m4', callsign: 'GRIDWALK', mode: 'maze', score: 2210, level: 2, precisionMetric: 22, isHouseRecord: true },
-    { id: 'house_m5', userId: 'house_m5', callsign: 'NOVA-02', mode: 'maze', score: 1580, level: 1, precisionMetric: 25, isHouseRecord: true },
-  ],
-  vector: [
-    { id: 'house_v1', userId: 'house_v1', callsign: 'CHORD-8', mode: 'vector', score: 8910, level: 5, precisionMetric: 245, isHouseRecord: true },
-    { id: 'house_v2', userId: 'house_v2', callsign: 'OCTANT', mode: 'vector', score: 7140, level: 4, precisionMetric: 298, isHouseRecord: true },
-    { id: 'house_v3', userId: 'house_v3', callsign: 'SYNAPSE', mode: 'vector', score: 5480, level: 3, precisionMetric: 342, isHouseRecord: true },
-    { id: 'house_v4', userId: 'house_v4', callsign: 'SNAPKEY', mode: 'vector', score: 3720, level: 2, precisionMetric: 410, isHouseRecord: true },
-    { id: 'house_v5', userId: 'house_v5', callsign: 'DRIFT-01', mode: 'vector', score: 2140, level: 1, precisionMetric: 495, isHouseRecord: true },
-  ],
-  crossfire: [
-    { id: 'house_c1', userId: 'house_c1', callsign: 'STRAFE-Z', mode: 'crossfire', score: 9850, level: 5, precisionMetric: 92, isHouseRecord: true },
-    { id: 'house_c2', userId: 'house_c2', callsign: 'ORBITER', mode: 'crossfire', score: 7620, level: 4, precisionMetric: 88, isHouseRecord: true },
-    { id: 'house_c3', userId: 'house_c3', callsign: 'GLIDE-7', mode: 'crossfire', score: 5440, level: 3, precisionMetric: 83, isHouseRecord: true },
-    { id: 'house_c4', userId: 'house_c4', callsign: 'EVADER', mode: 'crossfire', score: 3580, level: 2, precisionMetric: 79, isHouseRecord: true },
-    { id: 'house_c5', userId: 'house_c5', callsign: 'WINGMAN', mode: 'crossfire', score: 2150, level: 1, precisionMetric: 74, isHouseRecord: true },
-  ],
-  keystone: [
-    { id: 'house_k1', userId: 'house_k1', callsign: 'CHORDPRO', mode: 'keystone', score: 9240, level: 5, precisionMetric: 390, isHouseRecord: true },
-    { id: 'house_k2', userId: 'house_k2', callsign: 'KEYS-99', mode: 'keystone', score: 7310, level: 4, precisionMetric: 465, isHouseRecord: true },
-    { id: 'house_k3', userId: 'house_k3', callsign: 'BINDING', mode: 'keystone', score: 5390, level: 3, precisionMetric: 540, isHouseRecord: true },
-    { id: 'house_k4', userId: 'house_k4', callsign: 'MACRO-2', mode: 'keystone', score: 3420, level: 2, precisionMetric: 620, isHouseRecord: true },
-    { id: 'house_k5', userId: 'house_k5', callsign: 'TAP-01', mode: 'keystone', score: 1980, level: 1, precisionMetric: 710, isHouseRecord: true },
-  ],
-  apex: [
-    { id: 'house_a1', userId: 'house_a1', callsign: 'ZERO-ONE', mode: 'apex', score: 12400, level: 5, precisionMetric: 93, isHouseRecord: true },
-    { id: 'house_a2', userId: 'house_a2', callsign: 'VANGUARD', mode: 'apex', score: 9650, level: 4, precisionMetric: 89, isHouseRecord: true },
-    { id: 'house_a3', userId: 'house_a3', callsign: 'VALKYRIE', mode: 'apex', score: 7120, level: 3, precisionMetric: 85, isHouseRecord: true },
-    { id: 'house_a4', userId: 'house_a4', callsign: 'PHANTOM', mode: 'apex', score: 4840, level: 2, precisionMetric: 80, isHouseRecord: true },
-    { id: 'house_a5', userId: 'house_a5', callsign: 'RECRUIT', mode: 'apex', score: 2680, level: 1, precisionMetric: 75, isHouseRecord: true },
-  ],
-};
+const LEGACY_STORAGE_KEY = 'input_arcade_progress_v1';
+const LOCAL_STORAGE_KEY = 'input_arcade_progress_v2';
 
 export function loadLocalProgress(): PlayerProgress {
   const fallback: PlayerProgress = {
@@ -87,10 +44,15 @@ export function loadLocalProgress(): PlayerProgress {
     crossfireHighestLevel: 1,
     keystoneHighestLevel: 1,
     apexHighestLevel: 1,
-    localBestScores: { target: 0, maze: 0, vector: 0, crossfire: 0, keystone: 0, apex: 0 },
+    fpsHighestLevel: 1,
+    localBestScores: { target: 0, maze: 0, vector: 0, crossfire: 0, keystone: 0, apex: 0, fps: 0 },
   };
   if (typeof window === 'undefined') return fallback;
   try {
+    // Clear legacy storage key so previous local scores stay wiped cleanly.
+    if (window.localStorage.getItem(LEGACY_STORAGE_KEY)) {
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
     const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
@@ -102,6 +64,7 @@ export function loadLocalProgress(): PlayerProgress {
       crossfireHighestLevel: clampLevel(parsed.crossfireHighestLevel ?? 1),
       keystoneHighestLevel: clampLevel(parsed.keystoneHighestLevel ?? 1),
       apexHighestLevel: clampLevel(parsed.apexHighestLevel ?? 1),
+      fpsHighestLevel: clampLevel(parsed.fpsHighestLevel ?? 1),
       localBestScores: {
         target: Math.max(0, Math.round(parsed.localBestScores?.target ?? 0)),
         maze: Math.max(0, Math.round(parsed.localBestScores?.maze ?? 0)),
@@ -109,6 +72,7 @@ export function loadLocalProgress(): PlayerProgress {
         crossfire: Math.max(0, Math.round(parsed.localBestScores?.crossfire ?? 0)),
         keystone: Math.max(0, Math.round(parsed.localBestScores?.keystone ?? 0)),
         apex: Math.max(0, Math.round(parsed.localBestScores?.apex ?? 0)),
+        fps: Math.max(0, Math.round(parsed.localBestScores?.fps ?? 0)),
       },
     };
   } catch {
@@ -177,6 +141,10 @@ export async function loadOrCreateUserProfile(
           local.apexHighestLevel,
           clampLevel(Number(data.apexHighestLevel ?? 1)),
         ),
+        fpsHighestLevel: Math.max(
+          local.fpsHighestLevel,
+          clampLevel(Number(data.fpsHighestLevel ?? 1)),
+        ),
         localBestScores: { ...local.localBestScores },
       };
       saveLocalProgress(merged);
@@ -199,6 +167,7 @@ export async function loadOrCreateUserProfile(
       crossfireHighestLevel: clampLevel(local.crossfireHighestLevel),
       keystoneHighestLevel: clampLevel(local.keystoneHighestLevel),
       apexHighestLevel: clampLevel(local.apexHighestLevel),
+      fpsHighestLevel: clampLevel(local.fpsHighestLevel),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -229,8 +198,7 @@ export async function updateCloudCallsign(user: User, rawCallsign: string): Prom
   }
 
   // Also sync callsign on any existing leaderboard entries owned by this user.
-  const modes: GameMode[] = ['target', 'maze', 'vector', 'crossfire', 'keystone', 'apex'];
-  for (const mode of modes) {
+  for (const mode of ALL_GAME_MODES) {
     const colName = leaderboardCollectionForMode(mode);
     const entryRef = doc(db, colName, user.uid);
     try {
@@ -262,6 +230,7 @@ export async function syncUnlockedLevelsToCloud(
       crossfireHighestLevel: clampLevel(progress.crossfireHighestLevel),
       keystoneHighestLevel: clampLevel(progress.keystoneHighestLevel),
       apexHighestLevel: clampLevel(progress.apexHighestLevel),
+      fpsHighestLevel: clampLevel(progress.fpsHighestLevel),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -271,7 +240,7 @@ export async function syncUnlockedLevelsToCloud(
 
 export async function fetchGlobalLeaderboard(mode: GameMode): Promise<LeaderboardRecord[]> {
   if (!db) {
-    return [...HOUSE_RECORDS[mode]];
+    return [];
   }
   const colName = leaderboardCollectionForMode(mode);
   const liveEntries: LeaderboardRecord[] = [];
@@ -294,21 +263,35 @@ export async function fetchGlobalLeaderboard(mode: GameMode): Promise<Leaderboar
           score: Math.round(d.score),
           level: clampLevel(Number(d.level ?? 1)),
           precisionMetric: clampPrecisionMetric(Number(d.precisionMetric ?? 0)),
-          isHouseRecord: false,
         });
       }
     });
   } catch (error) {
-    // Surface structured error for permission/config diagnostics, then allow graceful benchmark fallback if offline.
     console.warn('Global leaderboard fetch issue:', error);
     if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
       handleFirestoreError(error, OperationType.LIST, colName);
     }
+    throw error instanceof Error ? error : new Error('Unable to load global leaderboard.');
   }
 
-  const combined = [...liveEntries, ...HOUSE_RECORDS[mode]];
-  combined.sort((a, b) => b.score - a.score);
-  return combined.slice(0, 25);
+  liveEntries.sort((a, b) => b.score - a.score);
+  return liveEntries.slice(0, 25);
+}
+
+export async function clearPlayerGlobalScores(user: User): Promise<void> {
+  if (!db || !isValidId(user.uid) || !user.emailVerified) return;
+  for (const mode of ALL_GAME_MODES) {
+    const colName = leaderboardCollectionForMode(mode);
+    const ref = doc(db, colName, user.uid);
+    try {
+      const existing = await getDoc(ref);
+      if (existing.exists()) {
+        await deleteDoc(ref);
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `${colName}/${user.uid}`);
+    }
+  }
 }
 
 export async function submitGlobalScore(

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { firebaseConfigured } from '../firebase/config';
 import {
   CALLSIGN_MAX_LENGTH,
   CALLSIGN_MIN_LENGTH,
@@ -17,6 +18,7 @@ interface LeaderboardModalProps {
   onClose: () => void;
   onSignIn: () => void;
   onSaveCallsign: (nextCallsign: string) => Promise<void>;
+  onClearMyScores: () => Promise<void>;
 }
 
 const MODE_TABS: { id: GameMode; label: string; metricHeader: string; formatMetric: (n: number) => string }[] = [
@@ -26,6 +28,7 @@ const MODE_TABS: { id: GameMode; label: string; metricHeader: string; formatMetr
   { id: 'crossfire', label: 'Crossfire', metricHeader: 'ACC', formatMetric: (n) => `${n}%` },
   { id: 'keystone', label: 'Keystone', metricHeader: 'SPEED', formatMetric: (n) => `${n}ms` },
   { id: 'apex', label: 'Apex Ops', metricHeader: 'ACC', formatMetric: (n) => `${n}%` },
+  { id: 'fps', label: 'FPS Range', metricHeader: 'ACC', formatMetric: (n) => `${n}%` },
 ];
 
 export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
@@ -36,6 +39,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   onClose,
   onSignIn,
   onSaveCallsign,
+  onClearMyScores,
 }) => {
   const [activeMode, setActiveMode] = useState<GameMode>(initialMode);
   const [entries, setEntries] = useState<LeaderboardRecord[]>([]);
@@ -44,6 +48,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
 
   const [draftCallsign, setDraftCallsign] = useState(callsign);
   const [savingCallsign, setSavingCallsign] = useState(false);
+  const [clearingScores, setClearingScores] = useState(false);
   const [callsignError, setCallsignError] = useState<string | null>(null);
   const [callsignSaved, setCallsignSaved] = useState(false);
 
@@ -107,6 +112,21 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
     }
   };
 
+  const handleClearScores = async () => {
+    setCallsignError(null);
+    setCallsignSaved(false);
+    setClearingScores(true);
+    try {
+      await onClearMyScores();
+      const refreshed = await fetchGlobalLeaderboard(activeMode);
+      setEntries(refreshed);
+    } catch (err) {
+      setCallsignError(err instanceof Error ? err.message : 'Could not clear global scores.');
+    } finally {
+      setClearingScores(false);
+    }
+  };
+
   return (
     <div
       role="dialog"
@@ -155,7 +175,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
             })}
           </div>
           <span className="font-mono-num text-xs text-[#9aa3b5]">
-            Top 25 Global Records
+            Global Top 25 · Google Sign-In Required
           </span>
         </div>
 
@@ -171,7 +191,9 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
             </div>
           ) : entries.length === 0 ? (
             <div className="py-12 text-center font-mono-num text-xs text-[#9aa3b5]">
-              No global scores recorded yet. Complete a run to claim #1.
+              {firebaseConfigured
+                ? 'No global scores recorded yet. Sign in with Google and complete a run to claim #1.'
+                : 'Global leaderboard offline. Configure Firebase to load and post global scores.'}
             </div>
           ) : (
             <table className="w-full text-left border-collapse">
@@ -214,9 +236,6 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                           </span>
                           {isSelf && (
                             <span className="text-[10px] font-bold text-[#2ee59d]">YOU</span>
-                          )}
-                          {entry.isHouseRecord && (
-                            <span className="text-[10px] text-[#6d768a]">CABINET</span>
                           )}
                         </div>
                       </td>
@@ -263,6 +282,14 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
               >
                 {savingCallsign ? 'Saving...' : 'Save Callsign'}
               </button>
+              <button
+                type="button"
+                disabled={clearingScores}
+                onClick={() => void handleClearScores()}
+                className="px-2.5 py-1.5 rounded border border-[#2e3546] hover:border-[#e8453c] text-[#9aa3b5] hover:text-[#e8453c] font-mono-num text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+              >
+                {clearingScores ? 'Clearing...' : 'Clear My Scores'}
+              </button>
               {callsignError && (
                 <p className="w-full font-mono-num text-xs text-[#e8453c]">{callsignError}</p>
               )}
@@ -275,12 +302,13 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs text-[#9aa3b5]">
-                Sign in with Google to save unlocked levels and post scores to the global leaderboard.
+                Sign in with Google to appear on the global leaderboard and save unlocked levels.
               </span>
               <button
                 type="button"
+                disabled={!firebaseConfigured}
                 onClick={onSignIn}
-                className="arcade-bevel px-4 py-2 rounded bg-[#e8453c] hover:bg-[#f2554c] text-[#f3efe6] font-display text-xs font-bold tracking-wide cursor-pointer whitespace-nowrap shrink-0"
+                className="arcade-bevel px-4 py-2 rounded bg-[#e8453c] hover:bg-[#f2554c] text-[#f3efe6] font-display text-xs font-bold tracking-wide cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 Sign In with Google
               </button>

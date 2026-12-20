@@ -43,6 +43,10 @@
           "type": "integer",
           "description": "Highest unlocked level in Apex Ops."
         },
+        "fpsHighestLevel": {
+          "type": "integer",
+          "description": "Highest unlocked level in FPS Range."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -85,7 +89,7 @@
         },
         "mode": {
           "type": "string",
-          "enum": ["target", "maze", "vector", "crossfire", "keystone", "apex"],
+          "enum": ["target", "maze", "vector", "crossfire", "keystone", "apex", "fps"],
           "description": "Arcade mode identifier."
         },
         "score": {
@@ -165,6 +169,12 @@
         "$ref": "#/entities/LeaderboardEntry"
       },
       "description": "Global Apex Ops (Full Dual-Hand Tactical Arena) high scores, one personal-best document per player."
+    },
+    "/leaderboard_fps/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Global FPS Range (3D First-Person Navigation, Weapons & Abilities) high scores, one personal-best document per player."
     }
   }
 }

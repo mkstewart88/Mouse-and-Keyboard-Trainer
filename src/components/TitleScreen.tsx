@@ -4,6 +4,7 @@ import type { GameMode, PlayerProgress } from '../game/types';
 import {
   getApexLevelConfig,
   getCrossfireLevelConfig,
+  getFpsLevelConfig,
   getKeystoneLevelConfig,
   getMazeLevelConfig,
   getTargetLevelConfig,
@@ -13,6 +14,7 @@ import {
   ApexIcon,
   ArcadeTitleEmblem,
   CrossfireIcon,
+  FpsIcon,
   KeystoneIcon,
   MazeIcon,
   TargetIcon,
@@ -76,6 +78,12 @@ const MODE_CARDS: {
     control: 'All Inputs',
     summary: 'Full tactical arena: strafe, dash, pulse, reload [E], EMP [Q], and aim.',
   },
+  {
+    id: 'fps',
+    title: 'FPS Range',
+    control: '3D Tactical Course',
+    summary: 'Match gun colors & shapes: Yellow Triangle [1], Blue Circle [2], Green Square [3], Red Pentagon [G].',
+  },
 ];
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -102,7 +110,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             ? progress.crossfireHighestLevel
             : selectedMode === 'keystone'
               ? progress.keystoneHighestLevel
-              : progress.apexHighestLevel;
+              : selectedMode === 'apex'
+                ? progress.apexHighestLevel
+                : progress.fpsHighestLevel;
 
   const levelCap = Math.max(5, highestUnlocked);
   const levelSlots = Array.from({ length: Math.min(8, levelCap) }, (_, i) => i + 1);
@@ -128,12 +138,24 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       const cfg = getApexLevelConfig(selectedLevel);
       return `Pass Goal ${cfg.passScore.toLocaleString()} pts · ${cfg.clipSize}-round clip · Full tactical kit`;
     }
+    if (selectedMode === 'fps') {
+      const cfg = getFpsLevelConfig(selectedLevel);
+      const kitLabel =
+        cfg.level === 1
+          ? 'Carbine [1]'
+          : cfg.level === 2
+            ? 'Carbine + Shotgun [1-2]'
+            : cfg.level === 3
+              ? 'Rifle + Shotgun + Sniper [1-3]'
+              : 'Full Arsenal + Frag [1-3, G]';
+      return `Pass Goal ${cfg.passScore.toLocaleString()} pts · ${cfg.totalTargets} targets · ${kitLabel}`;
+    }
     const cfg = getVectorLevelConfig(selectedLevel);
     return `Pass Goal ${cfg.passScore.toLocaleString()} pts · ${cfg.totalPrompts} speed prompts (${(cfg.promptWindowMs / 1000).toFixed(2)}s each)`;
   })();
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col justify-between p-5 sm:p-7 lg:px-12 lg:py-6 overflow-y-auto">
+    <div className="fixed inset-0 z-30 flex flex-col justify-between p-4 sm:p-6 lg:px-10 lg:py-5 overflow-y-auto">
       {/* Top Safe Strip: Account Action Only (No Website Navbar) */}
       <div className="flex items-center justify-end gap-3">
         {user ? (
@@ -161,20 +183,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             onClick={onSignIn}
             className="arcade-bevel px-3.5 py-2 rounded-md bg-[#181c25] border-2 border-[#2e3546] hover:border-[#f5b700] text-xs font-mono-num font-bold text-[#f3efe6] transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
           >
-            {authLoading ? 'Connecting...' : 'Sign In for Global Ranks'}
+            {authLoading ? 'Connecting...' : 'Sign In with Google'}
           </button>
         )}
       </div>
 
-      {/* Main Left-Anchored Title Lockup & 6-Mode Selector */}
-      <main className="w-full max-w-[880px] my-auto space-y-3.5">
+      {/* Main Left-Anchored Title Lockup & 7-Mode Selector */}
+      <main className="w-full max-w-[1040px] my-auto space-y-3">
         <ArcadeTitleEmblem />
 
-        {/* 6 Arcade Mode Selectors (3x2 grid) */}
+        {/* 7 Arcade Mode Selectors (4x2 grid on desktop) */}
         <div
           role="radiogroup"
           aria-label="Training Mode"
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"
         >
           {MODE_CARDS.map((card) => {
             const active = selectedMode === card.id;
@@ -186,7 +208,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 role="radio"
                 aria-checked={active}
                 onClick={() => onSelectMode(card.id)}
-                className={`text-left p-3 rounded-lg border-2 transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
+                className={`text-left p-2.5 rounded-lg border-2 transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
                   active
                     ? 'bg-[#1d2330] border-[#f5b700] shadow-[0_6px_20px_rgba(0,0,0,0.5)]'
                     : 'bg-[#141821]/95 border-[#2e3546] hover:border-[#515d78]'
@@ -200,11 +222,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     {card.id === 'crossfire' && <CrossfireIcon className="w-5 h-5 shrink-0" />}
                     {card.id === 'keystone' && <KeystoneIcon className="w-5 h-5 shrink-0" />}
                     {card.id === 'apex' && <ApexIcon className="w-5 h-5 shrink-0" />}
+                    {card.id === 'fps' && <FpsIcon className="w-5 h-5 shrink-0" />}
                     <span className="font-mono-num text-[10px] font-bold text-[#9aa3b5] whitespace-nowrap">
                       {card.control}
                     </span>
                   </div>
-                  <h2 className="font-display text-lg font-bold text-[#f3efe6] leading-tight">
+                  <h2 className="font-display text-base font-bold text-[#f3efe6] leading-tight">
                     {card.title}
                   </h2>
                   <p className="text-[11px] leading-snug text-[#9aa3b5]">{card.summary}</p>
@@ -281,7 +304,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Bottom Safe Margin: Single Flat Borderless Control Hint Line */}
       <div className="pt-2 text-xs font-mono-num text-[#9aa3b5] tracking-wide">
-        v1.0.0 · Mouse Aim &amp; Click · WASD + Action Keys (SPACE / SHIFT / E / Q / F / C) · P / Esc Pause · N Music · M Mute
+        v1.0.0 · Mouse Aim &amp; Shoot · WASD + [1-3] Guns · SPACE / SHIFT / C / R / Q / E / F / G · P / Esc Pause · N Music · M Mute
       </div>
     </div>
   );

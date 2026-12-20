@@ -137,6 +137,23 @@ const TRACK_PROFILES: Record<'title' | GameMode, MusicTrackProfile> = {
     leadGain: 0.048,
     filterHz: 2150,
   },
+  // Tight tactical 3D range groove for FPS Range
+  fps: {
+    bpm: 126,
+    chords: [
+      [45, 52, 57, 60], // Am
+      [48, 55, 60, 64], // C
+      [43, 50, 55, 59], // G
+      [41, 48, 53, 57], // F
+    ],
+    bass: [33, null, 33, 36, 36, null, 36, null, 31, null, 31, 33, 29, null, 29, 31],
+    arp: [69, null, 72, 76, 67, null, 71, 74, 69, null, 74, 79, 64, null, 69, 72],
+    kickSteps: [0, 4, 7, 8, 12, 15],
+    hatGain: 0.034,
+    padGain: 0.042,
+    leadGain: 0.044,
+    filterHz: 2050,
+  },
 };
 
 class ArcadeAudioEngine {
@@ -730,6 +747,39 @@ class ArcadeAudioEngine {
     this.playFilteredTone(587.33, 0.12, 'sine', 0.12);
     this.playFilteredTone(783.99, 0.14, 'sine', 0.11, { delaySec: 0.05 });
     this.playFilteredTone(1174.66, 0.22, 'sine', 0.11, { delaySec: 0.1 });
+  }
+
+  // Crisp mechanical click-clack when swapping FPS weapons [1-3]
+  public playWeaponSwitch(slot: 1 | 2 | 3): void {
+    const base = slot === 1 ? 460 : slot === 2 ? 320 : 620;
+    this.playNoiseBurst(0.02, 0.09, 'bandpass', 2400, { q: 2.4 });
+    this.playFilteredTone(base, 0.055, 'triangle', 0.08, { endFreq: base * 1.25 });
+  }
+
+  // Punchy tactical carbine / shotgun / railgun shot transients for FPS Range
+  public playFpsShot(weaponId: 1 | 2 | 3): void {
+    if (weaponId === 1) {
+      this.playNoiseBurst(0.06, 0.16, 'bandpass', 1800, { endFreq: 420, q: 0.9 });
+      this.playFilteredTone(190, 0.075, 'triangle', 0.14, { endFreq: 68 });
+    } else if (weaponId === 2) {
+      this.playNoiseBurst(0.14, 0.24, 'lowpass', 2200, { endFreq: 210 });
+      this.playFilteredTone(140, 0.14, 'sine', 0.22, { endFreq: 42 });
+    } else {
+      this.playNoiseBurst(0.09, 0.16, 'highpass', 2600);
+      this.playFilteredTone(980, 0.18, 'sine', 0.18, { endFreq: 180, filterHz: 3600 });
+    }
+  }
+
+  // Resonant sonar recon sweep [Q]
+  public playSonarPing(): void {
+    this.playFilteredTone(740, 0.28, 'sine', 0.13, { endFreq: 1180, filterHz: 3400 });
+    this.playFilteredTone(1480, 0.36, 'sine', 0.07, { endFreq: 980, delaySec: 0.06 });
+  }
+
+  // Jump hop / spring impulse [Space]
+  public playJump(): void {
+    this.playNoiseBurst(0.04, 0.05, 'bandpass', 900, { q: 1.2 });
+    this.playFilteredTone(210, 0.09, 'sine', 0.08, { endFreq: 340 });
   }
 }
 

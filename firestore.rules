@@ -53,6 +53,7 @@ service cloud.firestore {
           'crossfireHighestLevel',
           'keystoneHighestLevel',
           'apexHighestLevel',
+          'fpsHighestLevel',
           'createdAt',
           'updatedAt'
         ])
@@ -74,6 +75,7 @@ service cloud.firestore {
         && (!('crossfireHighestLevel' in data) || (data.crossfireHighestLevel is int && data.crossfireHighestLevel >= 1 && data.crossfireHighestLevel <= 99))
         && (!('keystoneHighestLevel' in data) || (data.keystoneHighestLevel is int && data.keystoneHighestLevel >= 1 && data.keystoneHighestLevel <= 99))
         && (!('apexHighestLevel' in data) || (data.apexHighestLevel is int && data.apexHighestLevel >= 1 && data.apexHighestLevel <= 99))
+        && (!('fpsHighestLevel' in data) || (data.fpsHighestLevel is int && data.fpsHighestLevel >= 1 && data.fpsHighestLevel <= 99))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -183,6 +185,7 @@ service cloud.firestore {
             && (!('crossfireHighestLevel' in existing()) || ('crossfireHighestLevel' in incoming() && incoming().crossfireHighestLevel >= existing().crossfireHighestLevel))
             && (!('keystoneHighestLevel' in existing()) || ('keystoneHighestLevel' in incoming() && incoming().keystoneHighestLevel >= existing().keystoneHighestLevel))
             && (!('apexHighestLevel' in existing()) || ('apexHighestLevel' in incoming() && incoming().apexHighestLevel >= existing().apexHighestLevel))
+            && (!('fpsHighestLevel' in existing()) || ('fpsHighestLevel' in incoming() && incoming().fpsHighestLevel >= existing().fpsHighestLevel))
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'targetHighestLevel',
               'mazeHighestLevel',
@@ -190,6 +193,7 @@ service cloud.firestore {
               'crossfireHighestLevel',
               'keystoneHighestLevel',
               'apexHighestLevel',
+              'fpsHighestLevel',
               'updatedAt'
             ])
           )
@@ -278,6 +282,20 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if canUpdateLeaderboardEntry(userId, 'apex');
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Global FPS Range leaderboard (public, zero PII)
+    match /leaderboard_fps/{userId} {
+      allow get: if isValidId(userId) && resource.data.score > 0;
+      allow list: if resource.data.score > 0;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidLeaderboardEntry(incoming(), userId, 'fps')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if canUpdateLeaderboardEntry(userId, 'fps');
       allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
     }
   }

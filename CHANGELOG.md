@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **FPS Range (3D Mode, `src/components/FpsCanvas.tsx`)**: Three.js WebGL 3D tactical course whose cover walls, enclosed dogleg `1.20m` crouch bunkers (`C`), and 3-tier jump staircase pits (`Space` up to `2.60m` upper landings) appear across every level and rearrange per stage so crouch and jump targets remain completely hidden until the player enters the bunker corner or reaches the top stair landing; introduces 4 strictly weapon-matched color/shape targets with exact extruded polygon hitboxes (**Yellow Triangle** `[1]` Carbine 30-rd rifle, **Blue Circle** `[2]` Breacher 2-shot shotgun, **Green Square** `[3]` Rail Lance 4-shot sniper with `Scroll`/`RMB`/`Z` zoom, and **Red Pentagon** `[G]` Frag grenades), progressive level unlocks (`L1` Carbine -> `L2` +Shotgun -> `L3` +Sniper -> `L4+` +Frag), purely manual reticle aiming with zero recoil drift, zero hover shifts, and zero wrong-gun target effects, escalating target movement (`strafe`, `bob`, `figure8`, `weave`, `orbit`), a live HUD accuracy counter, time-and-accuracy clear scoring, `Q` Sonar wall-scan, `F` Blink Dash, `E` Breach refills, and `/leaderboard_fps/{userId}` Firestore rankings.
+- Custom mouse-and-WASD arcade emblem artwork (`src/assets/images/arcade_mouse_keyboard_logo_*.jpg`) integrated into `ArcadeTitleEmblem` (with vector SVG fallback) and the page favicon.
+- Seasonal Canvas2D Santa's sleigh craft renderer (`src/game/sleighSprite.ts`) featuring curved gold runners, crimson chassis, wrapped gift cargo, Santa figure, and holiday stardust trails across Shift Maze, Crossfire, and Apex Ops.
+- `Clear My Scores` button in `LeaderboardModal` (`clearPlayerGlobalScores`) enabling signed-in players to wipe their own global leaderboard records.
+
+### Changed
+- Updated `TitleScreen` to a 4-column desktop mode grid (7 modes total), added `FpsIcon`, `FPS Range` global leaderboard tab, `TARGETS` & live `ACCURACY` HUD tiles, clear-time/accuracy summary tiles in `StatusModal`, and reload `R` key handling in `App.tsx`.
+- Cleared all built-in synthetic benchmark scores (`HOUSE_RECORDS`) and rotated `localStorage` persistence (`input_arcade_progress_v2`) so local scores start fresh at zero.
+- Updated global leaderboards and sign-in prompts (`TitleScreen`, `StatusModal`, `LeaderboardModal`) to display strictly Google-authenticated global Cloud Firestore standings.
+
 ## [1.0.0] - 2026-12-20 — Initial Release
 
 ### Added

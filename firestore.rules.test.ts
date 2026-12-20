@@ -33,7 +33,7 @@ function hasExactKeys(data: Record<string, unknown>, keys: readonly string[]): b
 function evaluateLeaderboardCreate(
   auth: AuthContext | null,
   pathUserId: string,
-  expectedMode: 'target' | 'maze' | 'vector' | 'crossfire' | 'keystone' | 'apex',
+  expectedMode: 'target' | 'maze' | 'vector' | 'crossfire' | 'keystone' | 'apex' | 'fps',
   data: Record<string, unknown>,
 ): 'ALLOW' | 'PERMISSION_DENIED' {
   if (!auth || !auth.emailVerified) return 'PERMISSION_DENIED';
@@ -75,7 +75,7 @@ function evaluateLeaderboardCreate(
 function evaluateLeaderboardUpdate(
   auth: AuthContext | null,
   pathUserId: string,
-  expectedMode: 'target' | 'maze' | 'vector' | 'crossfire' | 'keystone' | 'apex',
+  expectedMode: 'target' | 'maze' | 'vector' | 'crossfire' | 'keystone' | 'apex' | 'fps',
   existing: Record<string, unknown>,
   incoming: Record<string, unknown>,
 ): 'ALLOW' | 'PERMISSION_DENIED' {
@@ -175,6 +175,7 @@ test('firestore.rules file contains all required collections and safety gates', 
   assert.match(rulesText, /match \/leaderboard_crossfire\/\{userId\}/);
   assert.match(rulesText, /match \/leaderboard_keystone\/\{userId\}/);
   assert.match(rulesText, /match \/leaderboard_apex\/\{userId\}/);
+  assert.match(rulesText, /match \/leaderboard_fps\/\{userId\}/);
   assert.match(rulesText, /request\.auth\.token\.email_verified == true/);
   assert.match(rulesText, /allow list: if resource\.data\.score > 0;/);
   assert.equal(ID_PATTERN.source, '^[a-zA-Z0-9_\\-]+$');
@@ -341,6 +342,13 @@ test('Valid leaderboard create and monotonic score update are ALLOWED', () => {
     evaluateLeaderboardCreate(validAuth, validAuth.uid, 'apex', {
       ...baseEntry,
       mode: 'apex',
+    }),
+    'ALLOW',
+  );
+  assert.equal(
+    evaluateLeaderboardCreate(validAuth, validAuth.uid, 'fps', {
+      ...baseEntry,
+      mode: 'fps',
     }),
     'ALLOW',
   );

@@ -3,6 +3,10 @@ import type {
   CellKind,
   CrossfireLevelConfig,
   Direction8,
+  FpsLevelConfig,
+  FpsTargetKind,
+  FpsWeaponId,
+  FpsWeaponSpec,
   KeystoneActionKey,
   KeystoneLevelConfig,
   MazeGrid,
@@ -805,3 +809,430 @@ export function scoreApexHit(
     mult,
   );
 }
+
+// --- FPS RANGE (3D Navigation, Color+Shape Weapon Matching, Progressive Unlocks & Speed+Accuracy Scoring) ---
+
+export const FPS_FRAG_SPEC = {
+  name: 'FRAG',
+  accentHex: '#e8453c',
+  colorName: 'RED',
+  shape: 'pentagon' as const,
+};
+
+export const FPS_WEAPONS: Record<FpsWeaponId, FpsWeaponSpec> = {
+  1: {
+    id: 1,
+    name: 'CARBINE',
+    role: 'Yellow Triangle',
+    clipSize: 30,
+    reloadSec: 0.72,
+    fireCooldownSec: 0.085,
+    damage: 1,
+    accentHex: '#f5b700',
+    colorName: 'YELLOW',
+    shape: 'triangle',
+    bonusLabel: 'YELLOW TRIANGLES · 30-RD RIFLE',
+  },
+  2: {
+    id: 2,
+    name: 'BREACHER',
+    role: 'Blue Circle',
+    clipSize: 2,
+    reloadSec: 0.85,
+    fireCooldownSec: 0.22,
+    damage: 1,
+    accentHex: '#38bdf8',
+    colorName: 'BLUE',
+    shape: 'circle',
+    bonusLabel: 'BLUE CIRCLES · 2-SHOT SHOTGUN',
+  },
+  3: {
+    id: 3,
+    name: 'RAIL LANCE',
+    role: 'Green Square',
+    clipSize: 4,
+    reloadSec: 0.95,
+    fireCooldownSec: 0.28,
+    damage: 1,
+    accentHex: '#2ee59d',
+    colorName: 'GREEN',
+    shape: 'square',
+    bonusLabel: 'GREEN SQUARES · 4-SHOT + ZOOM',
+  },
+};
+
+export function getFpsLevelConfig(level: number): FpsLevelConfig {
+  const lvl = Math.max(1, Math.round(level));
+  const allowedWeapons: FpsWeaponId[] =
+    lvl === 1 ? [1] : lvl === 2 ? [1, 2] : [1, 2, 3];
+  const hasFrag = lvl >= 4;
+
+  const carbineCount = lvl === 1 ? 6 : lvl === 2 ? 5 : 4;
+  const crouchCount = lvl >= 3 ? 3 : 2;
+  const jumpCount = lvl >= 4 ? 3 : 2;
+  const shotgunCount = lvl >= 2 ? (lvl >= 4 ? 3 : 3) : 0;
+  const sniperCount = lvl >= 3 ? (lvl >= 5 ? 4 : 3) : 0;
+  const fragCount = hasFrag ? (lvl >= 5 ? 4 : 3) : 0;
+  const totalTargets =
+    carbineCount + crouchCount + jumpCount + shotgunCount + sniperCount + fragCount;
+
+  return {
+    level: lvl,
+    durationSec: Math.min(95, 70 + (lvl - 1) * 5),
+    allowedWeapons,
+    hasFrag,
+    carbineCount,
+    crouchCount,
+    jumpCount,
+    shotgunCount,
+    sniperCount,
+    fragCount,
+    totalTargets,
+    moveSpeedMult: Number((1 + (lvl - 1) * 0.24).toFixed(2)),
+    passScore: 2200 + (lvl - 1) * 500,
+  };
+}
+
+export function getRequiredWeaponForTarget(kind: FpsTargetKind): FpsWeaponId | 'frag' {
+  if (kind === 'shotgun') return 2;
+  if (kind === 'sniper') return 3;
+  if (kind === 'frag') return 'frag';
+  return 1;
+}
+
+export function canDamageFpsTarget(
+  kind: FpsTargetKind,
+  source: FpsWeaponId | 'frag',
+): { allowed: boolean; hint?: string } {
+  const required = getRequiredWeaponForTarget(kind);
+  if (source === required) {
+    return { allowed: true };
+  }
+  if (required === 1) {
+    return { allowed: false, hint: 'YELLOW TRIANGLE · RIFLE [1] ONLY' };
+  }
+  if (required === 2) {
+    return { allowed: false, hint: 'BLUE CIRCLE · SHOTGUN [2] ONLY' };
+  }
+  if (required === 3) {
+    return { allowed: false, hint: 'GREEN SQUARE · SNIPER [3] ONLY' };
+  }
+  return { allowed: false, hint: 'RED PENTAGON · FRAG [G] ONLY' };
+}
+
+export function getFpsMovePatternForLevel(
+  level: number,
+  index: number,
+  kind: FpsTargetKind,
+): 'static' | 'strafe' | 'bob' | 'figure8' | 'weave' | 'orbit' {
+  const lvl = Math.max(1, Math.round(level));
+  // Keep Frag ground pentagons readable while moving/stationary gently at high levels
+  if (kind === 'frag') {
+    if (lvl >= 5 && index % 2 === 1) return 'strafe';
+    return 'static';
+  }
+  if (lvl === 1) {
+    return index % 4 === 1 ? 'strafe' : 'static';
+  }
+  if (lvl === 2) {
+    const cycle: ('static' | 'strafe' | 'bob')[] = ['strafe', 'bob', 'static'];
+    return cycle[index % cycle.length];
+  }
+  if (lvl === 3) {
+    const cycle: ('strafe' | 'bob' | 'figure8')[] = ['figure8', 'strafe', 'bob'];
+    return cycle[index % cycle.length];
+  }
+  if (lvl === 4) {
+    const cycle: ('figure8' | 'weave' | 'bob' | 'strafe')[] = [
+      'weave',
+      'figure8',
+      'bob',
+      'strafe',
+    ];
+    return cycle[index % cycle.length];
+  }
+  const cycle: ('orbit' | 'weave' | 'figure8')[] = ['orbit', 'weave', 'figure8'];
+  return cycle[index % cycle.length];
+}
+
+export function computeFpsTargetOffset(
+  pattern: 'static' | 'strafe' | 'bob' | 'figure8' | 'weave' | 'orbit',
+  elapsedSec: number,
+  phase: number,
+  ampX: number,
+  ampY: number,
+  freq: number,
+): { dx: number; dy: number; dz: number } {
+  const t = elapsedSec * freq + phase;
+  if (pattern === 'static') {
+    return { dx: 0, dy: 0, dz: 0 };
+  }
+  if (pattern === 'strafe') {
+    return { dx: Math.sin(t) * ampX, dy: 0, dz: 0 };
+  }
+  if (pattern === 'bob') {
+    return { dx: Math.sin(t * 0.5) * ampX * 0.45, dy: Math.sin(t * 1.45) * ampY, dz: 0 };
+  }
+  if (pattern === 'figure8') {
+    return {
+      dx: Math.sin(t) * ampX,
+      dy: Math.sin(t * 2) * ampY * 0.85,
+      dz: Math.cos(t) * ampX * 0.25,
+    };
+  }
+  if (pattern === 'weave') {
+    return {
+      dx: (Math.sin(t * 1.15) + 0.45 * Math.sin(t * 2.7)) * ampX * 0.85,
+      dy: Math.cos(t * 1.9) * ampY * 0.9,
+      dz: Math.sin(t * 0.9) * ampX * 0.3,
+    };
+  }
+  // orbit
+  return {
+    dx: Math.cos(t * 1.1) * ampX * 1.05,
+    dy: Math.sin(t * 1.6) * ampY * 0.95,
+    dz: Math.sin(t * 1.1) * ampX * 0.55,
+  };
+}
+
+export function scoreFpsHit(options: {
+  bullseyeNorm: number;
+  distanceMeters: number;
+  weaponId: FpsWeaponId | 'frag';
+  targetKind?: FpsTargetKind;
+  reactionMs?: number;
+  streak: number;
+  isJumping?: boolean;
+  isCrouching?: boolean;
+  isSonarRevealed?: boolean;
+}): { points: number; zone: 'BULLSEYE' | 'INNER' | 'OUTER'; tag: string } {
+  const norm = Math.max(0, Math.min(1, options.bullseyeNorm));
+  const zone: 'BULLSEYE' | 'INNER' | 'OUTER' =
+    norm <= 0.36 ? 'BULLSEYE' : norm <= 0.7 ? 'INNER' : 'OUTER';
+  const basePoints =
+    options.weaponId === 'frag'
+      ? 140
+      : zone === 'BULLSEYE'
+        ? 130
+        : zone === 'INNER'
+          ? 95
+          : 70;
+
+  let tag: string = zone;
+  if (options.targetKind === 'frag' || options.weaponId === 'frag') {
+    tag = 'RED PENTAGON CLEAR';
+  } else if (options.targetKind === 'shotgun') {
+    tag = 'BLUE CIRCLE BREACH';
+  } else if (options.targetKind === 'sniper') {
+    tag = 'GREEN SQUARE LONGSHOT';
+  } else if (options.targetKind === 'crouch') {
+    tag = 'CROUCH CLEAR';
+  } else if (options.targetKind === 'jump') {
+    tag = 'JUMP CLEAR';
+  }
+
+  return {
+    points: basePoints,
+    zone,
+    tag,
+  };
+}
+
+export function scoreFpsCourseCompletion(options: {
+  clearedAll: boolean;
+  accuracyPercent: number;
+  timeRemainingSec: number;
+  durationSec?: number;
+}): { timeBonus: number; accuracyBonus: number; totalBonus: number } {
+  const acc = Math.max(0, Math.min(100, options.accuracyPercent));
+  const timeBonus = options.clearedAll
+    ? Math.max(300, Math.round(options.timeRemainingSec * 72))
+    : 0;
+  const accuracyBonus = options.clearedAll
+    ? Math.round((acc / 100) * 1800)
+    : Math.round((acc / 100) * 350);
+  return {
+    timeBonus,
+    accuracyBonus,
+    totalBonus: timeBonus + accuracyBonus,
+  };
+}
+
+export interface FpsBoxStructure {
+  cx: number;
+  cz: number;
+  w: number;
+  minY: number;
+  maxY: number;
+  d: number;
+  walkable?: boolean;
+  crouchAccent?: boolean;
+}
+
+export interface FpsZoneLayout {
+  boxes: FpsBoxStructure[];
+  target: { x: number; y: number; z: number; radius: number };
+}
+
+function makeRangeBox(
+  x1: number,
+  x2: number,
+  minY: number,
+  maxY: number,
+  z1: number,
+  z2: number,
+  opts?: { walkable?: boolean; crouchAccent?: boolean },
+): FpsBoxStructure {
+  const minX = Math.min(x1, x2);
+  const maxX = Math.max(x1, x2);
+  const minZ = Math.min(z1, z2);
+  const maxZ = Math.max(z1, z2);
+  return {
+    cx: (minX + maxX) / 2,
+    cz: (minZ + maxZ) / 2,
+    w: maxX - minX,
+    minY,
+    maxY,
+    d: maxZ - minZ,
+    walkable: opts?.walkable,
+    crouchAccent: opts?.crouchAccent,
+  };
+}
+
+/**
+ * Enclosed L-shaped dogleg crouch bunker with a 1.20m tunnel lintel and full 1.30m ceiling.
+ * The target sits inside a recessed alcove behind a full-height front shield wall so
+ * standing or exterior shots are completely occluded — players must crouch [C], crawl in,
+ * and round the inner corner.
+ */
+export function buildCrouchBunkerLayout(
+  bx: number,
+  bz: number,
+  sideDir: 1 | -1,
+): FpsZoneLayout {
+  const boxes: FpsBoxStructure[] = [
+    // Outer non-alcove wall sealing the tunnel flank
+    makeRangeBox(bx - 1.9 * sideDir, bx - 1.2 * sideDir, 0, 2.85, bz - 4.8, bz + 1.0, {
+      crouchAccent: true,
+    }),
+    // Inner corner pillar separating entrance corridor from the hidden pocket
+    makeRangeBox(bx + 1.2 * sideDir, bx + 2.0 * sideDir, 0, 2.85, bz - 1.6, bz + 1.0, {
+      crouchAccent: true,
+    }),
+    // Entrance crouch lintel (1.20m clearance — standing 1.76m blocked, crouched 1.07m enters)
+    makeRangeBox(bx - 1.2 * sideDir, bx + 1.2 * sideDir, 1.2, 2.85, bz - 1.6, bz + 1.0, {
+      crouchAccent: true,
+    }),
+    // Full-height front shield wall hiding the alcove from the arena side
+    makeRangeBox(bx + 1.95 * sideDir, bx + 5.8 * sideDir, 0, 2.85, bz - 0.8, bz + 1.0),
+    // Back wall sealing the rear
+    makeRangeBox(bx - 1.9 * sideDir, bx + 5.8 * sideDir, 0, 2.85, bz - 4.8, bz - 4.1),
+    // Far side wall sealing the alcove outer edge
+    makeRangeBox(bx + 5.1 * sideDir, bx + 5.8 * sideDir, 0, 2.85, bz - 4.8, bz + 1.0),
+    // Full interior ceiling roof (keeps crouched posture inside & blocks overhead angles)
+    makeRangeBox(bx - 1.9 * sideDir, bx + 5.8 * sideDir, 1.3, 2.85, bz - 4.8, bz - 1.55, {
+      crouchAccent: true,
+    }),
+  ];
+
+  return {
+    boxes,
+    target: {
+      x: bx + 4.1 * sideDir,
+      y: 0.66,
+      z: bz - 1.75,
+      radius: 0.46,
+    },
+  };
+}
+
+/**
+ * Enclosed 4-walled jump target pit paired with a 3-tier jump staircase.
+ * Ground-level, mid-stair, and ground-jump sightlines are blocked by the 2.75m front
+ * parapet and 3.65m outer walls — players must climb onto the 2.60m top landing to see down
+ * into the pit.
+ */
+export function buildJumpStairPitLayout(jx: number, jz: number): FpsZoneLayout {
+  const boxes: FpsBoxStructure[] = [
+    // 3-step ascending jump staircase (0.88m / 1.74m / 2.60m)
+    makeRangeBox(jx - 1.5, jx + 1.5, 0, 0.88, jz + 2.05, jz + 3.55, { walkable: true }),
+    makeRangeBox(jx - 1.5, jx + 1.5, 0, 1.74, jz + 0.55, jz + 2.05, { walkable: true }),
+    makeRangeBox(jx - 1.7, jx + 1.7, 0, 2.6, jz - 1.05, jz + 0.55, { walkable: true }),
+    // Front parapet overlooking the enclosed pit
+    makeRangeBox(jx - 2.35, jx + 2.35, 0, 2.75, jz - 1.55, jz - 1.05),
+    // Tall outer pit walls blocking all ground and flank sightlines
+    makeRangeBox(jx - 2.35, jx + 2.35, 0, 3.65, jz - 6.05, jz - 5.35),
+    makeRangeBox(jx - 2.35, jx - 1.65, 0, 3.65, jz - 6.05, jz - 1.05),
+    makeRangeBox(jx + 1.65, jx + 2.35, 0, 3.65, jz - 6.05, jz - 1.05),
+  ];
+
+  return {
+    boxes,
+    target: {
+      x: jx,
+      y: 0.78,
+      z: jz - 3.65,
+      radius: 0.56,
+    },
+  };
+}
+
+/**
+ * Exact 3D slab-method ray segment vs AABB intersection test for verifying sightline occlusion.
+ */
+export function isSegmentBlockedByBoxes(
+  from: { x: number; y: number; z: number },
+  to: { x: number; y: number; z: number },
+  boxes: readonly FpsBoxStructure[],
+): boolean {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dz = to.z - from.z;
+
+  for (const b of boxes) {
+    const minX = b.cx - b.w / 2;
+    const maxX = b.cx + b.w / 2;
+    const minY = b.minY;
+    const maxY = b.maxY;
+    const minZ = b.cz - b.d / 2;
+    const maxZ = b.cz + b.d / 2;
+
+    let tmin = 0;
+    let tmax = 1;
+
+    const axes: [number, number, number, number][] = [
+      [from.x, dx, minX, maxX],
+      [from.y, dy, minY, maxY],
+      [from.z, dz, minZ, maxZ],
+    ];
+    let hit = true;
+    for (const [orig, dir, lo, hi] of axes) {
+      if (Math.abs(dir) < 1e-8) {
+        if (orig < lo || orig > hi) {
+          hit = false;
+          break;
+        }
+      } else {
+        const inv = 1 / dir;
+        let t1 = (lo - orig) * inv;
+        let t2 = (hi - orig) * inv;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+        }
+        tmin = Math.max(tmin, t1);
+        tmax = Math.min(tmax, t2);
+        if (tmin > tmax) {
+          hit = false;
+          break;
+        }
+      }
+    }
+    if (hit && tmax > 1e-4 && tmin < 1 - 1e-4) {
+      return true;
+    }
+  }
+  return false;
+}
+

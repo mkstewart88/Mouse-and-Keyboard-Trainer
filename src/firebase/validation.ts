@@ -1,4 +1,14 @@
-export type GameMode = 'target' | 'maze' | 'vector' | 'crossfire' | 'keystone' | 'apex';
+export type GameMode = 'target' | 'maze' | 'vector' | 'crossfire' | 'keystone' | 'apex' | 'fps';
+
+export const ALL_GAME_MODES: readonly GameMode[] = [
+  'target',
+  'maze',
+  'vector',
+  'crossfire',
+  'keystone',
+  'apex',
+  'fps',
+] as const;
 
 export const ID_PATTERN = /^[a-zA-Z0-9_\-]+$/;
 export const CALLSIGN_PATTERN = /^[A-Za-z0-9 _\-]+$/;
@@ -18,6 +28,7 @@ export const USER_PROFILE_KEYS = [
   'crossfireHighestLevel',
   'keystoneHighestLevel',
   'apexHighestLevel',
+  'fpsHighestLevel',
   'createdAt',
   'updatedAt',
 ] as const;
@@ -89,5 +100,7 @@ export function leaderboardCollectionForMode(mode: GameMode): string {
       return 'leaderboard_keystone';
     case 'apex':
       return 'leaderboard_apex';
+    case 'fps':
+      return 'leaderboard_fps';
   }
 }

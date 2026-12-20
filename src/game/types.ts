@@ -137,6 +137,52 @@ export interface ApexLevelConfig {
 
 export type ApexObjectiveKind = 'hack' | 'crate' | 'pulse' | 'dash' | 'scan' | 'core';
 
+export type FpsWeaponId = 1 | 2 | 3;
+
+export type FpsWeaponOrFrag = FpsWeaponId | 'frag';
+
+export type FpsTargetShape = 'triangle' | 'circle' | 'square' | 'pentagon';
+
+export type FpsMovePattern = 'static' | 'strafe' | 'bob' | 'figure8' | 'weave' | 'orbit';
+
+export type FpsTargetKind =
+  | 'carbine'
+  | 'shotgun'
+  | 'sniper'
+  | 'frag'
+  | 'crouch'
+  | 'jump';
+
+export interface FpsWeaponSpec {
+  id: FpsWeaponId;
+  name: string;
+  role: string;
+  clipSize: number;
+  reloadSec: number;
+  fireCooldownSec: number;
+  damage: number;
+  accentHex: string;
+  colorName: string;
+  shape: FpsTargetShape;
+  bonusLabel: string;
+}
+
+export interface FpsLevelConfig {
+  level: number;
+  durationSec: number;
+  allowedWeapons: readonly FpsWeaponId[];
+  hasFrag: boolean;
+  carbineCount: number;
+  crouchCount: number;
+  jumpCount: number;
+  shotgunCount: number;
+  sniperCount: number;
+  fragCount: number;
+  totalTargets: number;
+  moveSpeedMult: number;
+  passScore: number;
+}
+
 export type CellKind = 'floor' | 'wall' | 'gateA' | 'gateB' | 'start' | 'goal';
 
 export interface MazeGrid {
@@ -158,7 +204,6 @@ export interface LeaderboardRecord {
   score: number;
   level: number;
   precisionMetric: number;
-  isHouseRecord?: boolean;
 }
 
 export interface PlayerProgress {
@@ -169,5 +214,6 @@ export interface PlayerProgress {
   crossfireHighestLevel: number;
   keystoneHighestLevel: number;
   apexHighestLevel: number;
+  fpsHighestLevel: number;
   localBestScores: Record<GameMode, number>;
 }

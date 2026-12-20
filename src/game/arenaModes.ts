@@ -18,6 +18,7 @@ import {
   steerAsteroidTowardPlayer,
   type KeystonePrompt,
 } from './rules';
+import { drawSantaSleigh } from './sleighSprite';
 import { drawTargetSprite } from './targetSprites';
 import type { ApexObjectiveKind, HudSnapshot, RunSummary, TargetKind } from './types';
 
@@ -893,8 +894,8 @@ export function updateArenaMode(
     state.trail.push({
       x: state.px,
       y: state.py,
-      alpha: state.dashActiveSec > 0 ? 0.95 : 0.65,
-      color: state.dashActiveSec > 0 ? '#2ee59d' : '#4da3ff',
+      alpha: state.dashActiveSec > 0 ? 0.95 : 0.68,
+      color: state.dashActiveSec > 0 ? '#2ee59d' : '#f5b700',
     });
     if (state.trail.length > 20) state.trail.shift();
   }
@@ -1413,95 +1414,32 @@ export function renderArenaMode(
   }
   ctx.globalAlpha = 1;
 
-  // Player starfighter sprite with twin thruster plumes & shield halo
+  // Player Santa's sleigh sprite with festive stardust & defensive shield halo
   const blinkSkip = state.invulnSec > 0 && Math.floor(state.invulnSec * 14) % 2 === 0;
   if (!blinkSkip) {
     const speedRatio = Math.min(1, Math.hypot(state.vx, state.vy) / 295);
-    const flicker = 0.85 + Math.sin(time * 42) * 0.15;
 
     ctx.save();
     ctx.translate(state.px, state.py);
 
     // Subtle rotating defensive shield halo
-    const shieldColor = state.shields === 1 ? 'rgba(232, 69, 60, 0.5)' : state.focusHeld ? 'rgba(245, 183, 0, 0.48)' : 'rgba(77, 163, 255, 0.34)';
+    const shieldColor = state.shields === 1 ? 'rgba(232, 69, 60, 0.55)' : state.focusHeld ? 'rgba(245, 183, 0, 0.52)' : 'rgba(46, 229, 157, 0.36)';
     ctx.strokeStyle = shieldColor;
     ctx.lineWidth = state.shields === 1 ? 2.2 : 1.6;
     ctx.setLineDash(state.focusHeld ? [5, 4] : [10, 6]);
     ctx.beginPath();
-    ctx.arc(0, 0, state.focusHeld ? 28 : 24, time * 1.4, time * 1.4 + Math.PI * 2);
+    ctx.arc(0, 0, state.focusHeld ? 29 : 25, time * 1.4, time * 1.4 + Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    ctx.rotate(state.facingAngle);
-
-    // Dynamic twin-thruster flame plumes
-    const flameLen = (state.dashActiveSec > 0 ? 28 : 9 + speedRatio * 14) * flicker;
-    const flameColor = state.dashActiveSec > 0 ? '#2ee59d' : state.focusHeld ? '#f5b700' : '#4da3ff';
-    for (const wy of [-6.5, 6.5]) {
-      ctx.fillStyle = flameColor;
-      ctx.beginPath();
-      ctx.moveTo(-11, wy - 3);
-      ctx.lineTo(-11 - flameLen, wy);
-      ctx.lineTo(-11, wy + 3);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#f3efe6';
-      ctx.beginPath();
-      ctx.moveTo(-11, wy - 1.4);
-      ctx.lineTo(-11 - flameLen * 0.52, wy);
-      ctx.lineTo(-11, wy + 1.4);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // Forward wing-mounted laser tips
-    ctx.fillStyle = '#e8453c';
-    ctx.fillRect(3, -15.5, 7, 2.2);
-    ctx.fillRect(3, 13.3, 7, 2.2);
-
-    // Swept delta-wing chassis
-    ctx.fillStyle = state.focusHeld ? '#f5b700' : '#f3efe6';
-    ctx.strokeStyle = '#0c0f15';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(22, 0);
-    ctx.lineTo(4, -7.5);
-    ctx.lineTo(-11, -16);
-    ctx.lineTo(-14, -10);
-    ctx.lineTo(-9, -4);
-    ctx.lineTo(-12, 0);
-    ctx.lineTo(-9, 4);
-    ctx.lineTo(-14, 10);
-    ctx.lineTo(-11, 16);
-    ctx.lineTo(4, 7.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Accent racing stripes
-    ctx.fillStyle = state.dashActiveSec > 0 ? '#2ee59d' : '#e8453c';
-    ctx.beginPath();
-    ctx.moveTo(1, -6.5);
-    ctx.lineTo(-9, -12.5);
-    ctx.lineTo(-7, -7);
-    ctx.closePath();
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(1, 6.5);
-    ctx.lineTo(-9, 12.5);
-    ctx.lineTo(-7, 7);
-    ctx.closePath();
-    ctx.fill();
-
-    // Sleek glass canopy with specular glint
-    ctx.fillStyle = '#12293e';
-    ctx.beginPath();
-    ctx.ellipse(3, 0, 7.2, 3.6, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#7dd3fc';
-    ctx.beginPath();
-    ctx.ellipse(4.8, -1.1, 3.2, 1.3, -0.2, 0, Math.PI * 2);
-    ctx.fill();
+    drawSantaSleigh(ctx, {
+      radius: 22,
+      facingAngle: state.facingAngle,
+      speedRatio,
+      time,
+      dashActive: state.dashActiveSec > 0,
+      focusHeld: state.focusHeld,
+    });
 
     ctx.restore();
   }

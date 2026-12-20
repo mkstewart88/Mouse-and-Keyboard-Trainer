@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth } from './firebase/config';
 import {
+  clearPlayerGlobalScores,
   loadLocalProgress,
   loadOrCreateUserProfile,
   saveLocalProgress,
@@ -21,6 +22,7 @@ import type {
   RunSummary,
 } from './game/types';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { FpsCanvas } from './components/FpsCanvas';
 import { GameCanvas } from './components/GameCanvas';
 import { HudOverlay } from './components/HudOverlay';
 import { LeaderboardModal } from './components/LeaderboardModal';
@@ -31,7 +33,7 @@ function readInitialQuery(): { autostart: boolean; mode: GameMode } {
   if (typeof window === 'undefined') return { autostart: false, mode: 'target' };
   const params = new URLSearchParams(window.location.search);
   const rawMode = params.get('mode');
-  const valid: GameMode[] = ['target', 'maze', 'vector', 'crossfire', 'keystone', 'apex'];
+  const valid: GameMode[] = ['target', 'maze', 'vector', 'crossfire', 'keystone', 'apex', 'fps'];
   const mode: GameMode = valid.includes(rawMode as GameMode) ? (rawMode as GameMode) : 'target';
   return {
     autostart: params.get('autostart') === '1',
@@ -119,7 +121,9 @@ function ArcadeApp() {
                 ? progress.crossfireHighestLevel
                 : nextMode === 'keystone'
                   ? progress.keystoneHighestLevel
-                  : progress.apexHighestLevel;
+                  : nextMode === 'apex'
+                    ? progress.apexHighestLevel
+                    : progress.fpsHighestLevel;
       setLevel((prev) => Math.min(prev, maxUnlocked));
     },
     [progress],
@@ -203,6 +207,10 @@ function ArcadeApp() {
             run.mode === 'apex'
               ? Math.max(prev.apexHighestLevel, unlockedNext)
               : prev.apexHighestLevel,
+          fpsHighestLevel:
+            run.mode === 'fps'
+              ? Math.max(prev.fpsHighestLevel, unlockedNext)
+              : prev.fpsHighestLevel,
           localBestScores: {
             ...prev.localBestScores,
             [run.mode]: nextBest,
@@ -296,6 +304,20 @@ function ArcadeApp() {
     [user],
   );
 
+  const handleClearMyScores = useCallback(async () => {
+    setProgress((prev) => {
+      const next: PlayerProgress = {
+        ...prev,
+        localBestScores: { target: 0, maze: 0, vector: 0, crossfire: 0, keystone: 0, apex: 0, fps: 0 },
+      };
+      saveLocalProgress(next);
+      return next;
+    });
+    if (user) {
+      await clearPlayerGlobalScores(user);
+    }
+  }, [user]);
+
   // Global keyboard shortcuts (Enter/Space on Title, P/Esc Pause, R Restart, M Mute)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -325,7 +347,7 @@ function ArcadeApp() {
         if (e.key === 'Escape' || key === 'p') {
           e.preventDefault();
           handlePause();
-        } else if (key === 'r') {
+        } else if (key === 'r' && !(mode === 'fps' && phase === 'playing')) {
           e.preventDefault();
           startRun();
         } else if (key === 'm') {
@@ -340,19 +362,32 @@ function ArcadeApp() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [phase, leaderboardOpen, startRun, handlePause, handleToggleMute, handleToggleMusic]);
+  }, [phase, mode, leaderboardOpen, startRun, handlePause, handleToggleMute, handleToggleMusic]);
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#101319]">
-      <GameCanvas
-        mode={mode}
-        level={level}
-        phase={phase}
-        runNonce={runNonce}
-        bestScoreForMode={progress.localBestScores[mode]}
-        onHudUpdate={setHud}
-        onRunComplete={handleRunComplete}
-      />
+      {(phase === 'title' || mode !== 'fps') && (
+        <GameCanvas
+          mode={mode}
+          level={level}
+          phase={phase}
+          runNonce={runNonce}
+          bestScoreForMode={progress.localBestScores[mode]}
+          onHudUpdate={setHud}
+          onRunComplete={handleRunComplete}
+        />
+      )}
+
+      {mode === 'fps' && phase !== 'title' && (
+        <FpsCanvas
+          level={level}
+          phase={phase}
+          runNonce={runNonce}
+          bestScoreForMode={progress.localBestScores.fps}
+          onHudUpdate={setHud}
+          onRunComplete={handleRunComplete}
+        />
+      )}
 
       {phase === 'title' && (
         <TitleScreen
@@ -407,6 +442,7 @@ function ArcadeApp() {
         onClose={() => setLeaderboardOpen(false)}
         onSignIn={() => void handleSignIn()}
         onSaveCallsign={handleSaveCallsign}
+        onClearMyScores={handleClearMyScores}
       />
     </div>
   );

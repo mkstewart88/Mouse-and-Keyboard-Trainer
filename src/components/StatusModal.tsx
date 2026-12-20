@@ -84,20 +84,26 @@ export const StatusModal: React.FC<StatusModalProps> = ({
       ? 'BULLSEYES'
       : summary.mode === 'maze'
         ? 'DATA ORBS'
-        : 'BEST STREAK';
+        : summary.mode === 'fps'
+          ? 'CLEARED'
+          : 'BEST STREAK';
   const thirdStatValue =
     summary.mode === 'maze'
       ? `${summary.bullseyesOrOrbs}/${summary.bestStreak}`
-      : String(summary.mode === 'target' ? summary.bullseyesOrOrbs : summary.bestStreak);
+      : String(
+          summary.mode === 'target' || summary.mode === 'fps'
+            ? summary.bullseyesOrOrbs
+            : summary.bestStreak,
+        );
 
   const secondStatLabel =
-    summary.mode === 'target'
+    summary.mode === 'target' || summary.mode === 'fps'
       ? 'ACCURACY'
       : summary.mode === 'maze'
         ? 'CLEAR TIME'
         : 'AVG REACTION';
   const secondStatValue =
-    summary.mode === 'target'
+    summary.mode === 'target' || summary.mode === 'fps'
       ? `${summary.accuracyPercent}%`
       : summary.mode === 'maze'
         ? `${summary.clearTimeSec.toFixed(1)}s`
@@ -151,9 +157,11 @@ export const StatusModal: React.FC<StatusModalProps> = ({
               {secondStatValue}
             </div>
             <div className="font-mono-num text-[10px] text-[#9aa3b5] mt-0.5">
-              {summary.mode === 'target' && summary.avgReactionMs > 0
-                ? `${summary.avgReactionMs}ms AVG`
-                : `LVL ${summary.level}`}
+              {summary.mode === 'fps'
+                ? `${summary.clearTimeSec.toFixed(1)}s RUN`
+                : summary.mode === 'target' && summary.avgReactionMs > 0
+                  ? `${summary.avgReactionMs}ms AVG`
+                  : `LVL ${summary.level}`}
             </div>
           </div>
 
@@ -165,7 +173,11 @@ export const StatusModal: React.FC<StatusModalProps> = ({
               {thirdStatValue}
             </div>
             <div className="font-mono-num text-[10px] text-[#9aa3b5] mt-0.5">
-              {summary.mode === 'vector' ? `${summary.accuracyPercent}% HIT` : 'RECORDED'}
+              {summary.mode === 'vector'
+                ? `${summary.accuracyPercent}% HIT`
+                : summary.mode === 'fps'
+                  ? `${summary.bestStreak}× STREAK`
+                  : 'RECORDED'}
             </div>
           </div>
         </div>
@@ -178,13 +190,13 @@ export const StatusModal: React.FC<StatusModalProps> = ({
             </span>
           ) : (
             <>
-              <span className="text-[#9aa3b5]">Post high scores globally</span>
+              <span className="text-[#9aa3b5]">Sign in with Google to post scores globally</span>
               <button
                 type="button"
                 onClick={onSignIn}
                 className="text-[#f5b700] hover:underline font-bold cursor-pointer whitespace-nowrap shrink-0"
               >
-                Sign In
+                Sign In with Google
               </button>
             </>
           )}

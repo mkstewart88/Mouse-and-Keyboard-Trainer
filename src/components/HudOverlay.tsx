@@ -3,6 +3,7 @@ import type { HudSnapshot } from '../game/types';
 import {
   ApexIcon,
   CrossfireIcon,
+  FpsIcon,
   KeystoneIcon,
   MazeIcon,
   MusicOffIcon,
@@ -32,6 +33,7 @@ const MODE_LABELS = {
   crossfire: 'CROSSFIRE',
   keystone: 'KEYSTONE',
   apex: 'APEX OPS',
+  fps: 'FPS RANGE',
 } as const;
 
 export const HudOverlay: React.FC<HudOverlayProps> = ({
@@ -103,6 +105,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             {hud.mode === 'crossfire' && <CrossfireIcon className="w-5 h-5" />}
             {hud.mode === 'keystone' && <KeystoneIcon className="w-5 h-5" />}
             {hud.mode === 'apex' && <ApexIcon className="w-5 h-5" />}
+            {hud.mode === 'fps' && <FpsIcon className="w-5 h-5" />}
             <div>
               <div className="font-mono-num text-[10px] font-bold tracking-wider text-[#9aa3b5]">
                 {MODE_LABELS[hud.mode]}
@@ -137,14 +140,16 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 ? 'ORBS'
                 : hud.mode === 'vector' || hud.mode === 'keystone'
                   ? 'ROUND'
-                  : 'STREAK'}
+                  : hud.mode === 'fps'
+                    ? 'TARGETS'
+                    : 'STREAK'}
             </div>
             <div
               className={`font-mono-num arcade-stroke text-2xl font-bold leading-tight ${
                 hud.overdrive ? 'text-[#f5b700]' : 'text-[#2ee59d]'
               }`}
             >
-              {hud.mode === 'maze' || hud.mode === 'vector' || hud.mode === 'keystone'
+              {hud.mode === 'maze' || hud.mode === 'vector' || hud.mode === 'keystone' || hud.mode === 'fps'
                 ? `${hud.progressCurrent}/${hud.progressTarget}`
                 : `${hud.streak}x`}
             </div>
@@ -183,6 +188,25 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   }`}
                 >
                   {hud.shields}
+                </div>
+              </div>
+            </>
+          )}
+
+          {hud.mode === 'fps' && (
+            <>
+              <div className="h-8 w-px bg-[#2e3546]" aria-hidden="true" />
+              <div className="text-center min-w-[68px]">
+                <div className="font-mono-num text-[10px] font-bold tracking-wider text-[#9aa3b5]">
+                  ACCURACY
+                </div>
+                <div
+                  data-testid="hud-accuracy"
+                  className="font-mono-num arcade-stroke text-2xl font-bold leading-tight text-[#38bdf8]"
+                >
+                  {hud.hits + hud.misses > 0
+                    ? `${Math.round((hud.hits / (hud.hits + hud.misses)) * 100)}%`
+                    : '100%'}
                 </div>
               </div>
             </>

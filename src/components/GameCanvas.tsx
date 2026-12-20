@@ -38,6 +38,7 @@ import {
   scoreVectorInput,
   selectTargetKind,
 } from '../game/rules';
+import { drawSantaSleigh } from '../game/sleighSprite';
 import { drawTargetSprite } from '../game/targetSprites';
 import type {
   Direction8,
@@ -1886,9 +1887,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.restore();
       }
 
-      // Motion trail
+      // Motion stardust trail
       for (const tr of mazeState.trail) {
-        ctx.fillStyle = `rgba(46, 229, 157, ${Math.max(0, tr.alpha * 0.45)})`;
+        ctx.fillStyle = `rgba(245, 183, 0, ${Math.max(0, tr.alpha * 0.45)})`;
         ctx.beginPath();
         ctx.arc(
           originX + tr.x * cellSize,
@@ -1900,7 +1901,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.fill();
       }
 
-      // Player plane (hidden briefly while exploding/respawning)
+      // Player Santa's sleigh (hidden briefly while exploding/respawning)
       if (mazeState.alive) {
         const px = originX + mazeState.px * cellSize;
         const py = originY + mazeState.py * cellSize;
@@ -1919,26 +1920,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         ctx.save();
         ctx.translate(px, py);
-        ctx.rotate(mazeState.facingAngle);
-        ctx.scale(1 + speedRatio * 0.14, 1 - speedRatio * 0.09);
-
-        const pr = cellSize * 0.29;
-        ctx.fillStyle = '#f3efe6';
-        ctx.strokeStyle = '#0c0f15';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(pr * 1.15, 0);
-        ctx.lineTo(-pr * 0.85, -pr * 0.82);
-        ctx.lineTo(-pr * 0.45, 0);
-        ctx.lineTo(-pr * 0.85, pr * 0.82);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#e8453c';
-        ctx.beginPath();
-        ctx.arc(-pr * 0.15, 0, pr * 0.26, 0, Math.PI * 2);
-        ctx.fill();
+        drawSantaSleigh(ctx, {
+          radius: cellSize * 0.34,
+          facingAngle: mazeState.facingAngle,
+          speedRatio,
+          time: performance.now() / 1000,
+        });
         ctx.restore();
       }
 
