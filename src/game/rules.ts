@@ -233,6 +233,14 @@ export function scoreTargetHit(
   };
 }
 
+const HIT_STREAK_SEMITONES = [0, 2, 4, 5, 7, 9, 11, 12] as const;
+
+export function getTargetHitPitchMultiplier(streak: number): number {
+  const safeStreak = Math.max(1, Math.floor(Number.isFinite(streak) ? streak : 1));
+  const idx = Math.min(HIT_STREAK_SEMITONES.length - 1, safeStreak - 1);
+  return Math.pow(2, HIT_STREAK_SEMITONES[idx] / 12);
+}
+
 // --- SHIFT MAZE (WASD Navigation) ---
 
 export function getMazeLevelConfig(level: number): MazeLevelConfig {
@@ -1067,6 +1075,7 @@ export interface FpsBoxStructure {
   d: number;
   walkable?: boolean;
   crouchAccent?: boolean;
+  playerOnly?: boolean;
 }
 
 export interface FpsZoneLayout {
@@ -1081,7 +1090,7 @@ function makeRangeBox(
   maxY: number,
   z1: number,
   z2: number,
-  opts?: { walkable?: boolean; crouchAccent?: boolean },
+  opts?: { walkable?: boolean; crouchAccent?: boolean; playerOnly?: boolean },
 ): FpsBoxStructure {
   const minX = Math.min(x1, x2);
   const maxX = Math.max(x1, x2);
@@ -1096,14 +1105,13 @@ function makeRangeBox(
     d: maxZ - minZ,
     walkable: opts?.walkable,
     crouchAccent: opts?.crouchAccent,
+    playerOnly: opts?.playerOnly,
   };
 }
 
 /**
- * Enclosed L-shaped dogleg crouch bunker with a 1.20m tunnel lintel and full 1.30m ceiling.
- * The target sits inside a recessed alcove behind a full-height front shield wall so
- * standing or exterior shots are completely occluded — players must crouch [C], crawl in,
- * and round the inner corner.
+ * Enclosed L-shaped dogleg crouch bunker with a 1.24m tunnel lintel and full 1.34m ceiling.
+ * Every wall and roof slab abuts cleanly without overlapping faces so there is zero Z-fighting.
  */
 export function buildCrouchBunkerLayout(
   bx: number,
@@ -1111,26 +1119,30 @@ export function buildCrouchBunkerLayout(
   sideDir: 1 | -1,
 ): FpsZoneLayout {
   const boxes: FpsBoxStructure[] = [
-    // Outer non-alcove wall sealing the tunnel flank
-    makeRangeBox(bx - 1.9 * sideDir, bx - 1.2 * sideDir, 0, 2.85, bz - 4.8, bz + 1.0, {
+    // Outer non-alcove wall sealing the tunnel flank (stops before back wall corner)
+    makeRangeBox(bx - 1.9 * sideDir, bx - 1.2 * sideDir, 0, 2.85, bz - 4.1, bz + 1.0, {
       crouchAccent: true,
     }),
     // Inner corner pillar separating entrance corridor from the hidden pocket
     makeRangeBox(bx + 1.2 * sideDir, bx + 2.0 * sideDir, 0, 2.85, bz - 1.6, bz + 1.0, {
       crouchAccent: true,
     }),
-    // Entrance crouch lintel (1.20m clearance — standing 1.76m blocked, crouched 1.07m enters)
-    makeRangeBox(bx - 1.2 * sideDir, bx + 1.2 * sideDir, 1.2, 2.85, bz - 1.6, bz + 1.0, {
+    // Entrance crouch lintel (1.24m clearance — standing 1.76m blocked, crouched 1.07m enters)
+    makeRangeBox(bx - 1.2 * sideDir, bx + 1.2 * sideDir, 1.24, 2.83, bz - 1.6, bz + 1.0, {
       crouchAccent: true,
     }),
-    // Full-height front shield wall hiding the alcove from the arena side
-    makeRangeBox(bx + 1.95 * sideDir, bx + 5.8 * sideDir, 0, 2.85, bz - 0.8, bz + 1.0),
-    // Back wall sealing the rear
+    // Full-height front shield wall hiding the alcove (starts cleanly at bx + 2.0*sideDir)
+    makeRangeBox(bx + 2.0 * sideDir, bx + 5.1 * sideDir, 0, 2.85, bz - 0.8, bz + 1.0),
+    // Back wall spanning full width seamlessly
     makeRangeBox(bx - 1.9 * sideDir, bx + 5.8 * sideDir, 0, 2.85, bz - 4.8, bz - 4.1),
-    // Far side wall sealing the alcove outer edge
-    makeRangeBox(bx + 5.1 * sideDir, bx + 5.8 * sideDir, 0, 2.85, bz - 4.8, bz + 1.0),
-    // Full interior ceiling roof (keeps crouched posture inside & blocks overhead angles)
-    makeRangeBox(bx - 1.9 * sideDir, bx + 5.8 * sideDir, 1.3, 2.85, bz - 4.8, bz - 1.55, {
+    // Far side wall (stops cleanly between back wall and front corner)
+    makeRangeBox(bx + 5.1 * sideDir, bx + 5.8 * sideDir, 0, 2.85, bz - 4.1, bz + 1.0),
+    // Interior ceiling roof recessed 0.02m below outer wall tops to eliminate Z-fighting
+    makeRangeBox(bx - 1.2 * sideDir, bx + 5.1 * sideDir, 1.34, 2.83, bz - 4.1, bz - 1.6, {
+      crouchAccent: true,
+    }),
+    // Small roof patch above the front shield gap if any (x: +1.2..+2.0 already covered by pillar, z: -1.6..-0.8 between front shield and roof)
+    makeRangeBox(bx + 2.0 * sideDir, bx + 5.1 * sideDir, 1.34, 2.83, bz - 1.6, bz - 0.8, {
       crouchAccent: true,
     }),
   ];
@@ -1147,23 +1159,25 @@ export function buildCrouchBunkerLayout(
 }
 
 /**
- * Enclosed 4-walled jump target pit paired with a 3-tier jump staircase.
- * Ground-level, mid-stair, and ground-jump sightlines are blocked by the 2.75m front
- * parapet and 3.65m outer walls — players must climb onto the 2.60m top landing to see down
- * into the pit.
+ * Enclosed 4-walled jump target pit paired with a smooth 3-tier jump staircase (0.80m / 1.60m / 2.40m).
+ * Includes an invisible player-only upper guardrail over the pit opening so the player can
+ * see and shoot down into the pit from the top landing without ever falling in and getting stuck.
  */
 export function buildJumpStairPitLayout(jx: number, jz: number): FpsZoneLayout {
   const boxes: FpsBoxStructure[] = [
-    // 3-step ascending jump staircase (0.88m / 1.74m / 2.60m)
-    makeRangeBox(jx - 1.5, jx + 1.5, 0, 0.88, jz + 2.05, jz + 3.55, { walkable: true }),
-    makeRangeBox(jx - 1.5, jx + 1.5, 0, 1.74, jz + 0.55, jz + 2.05, { walkable: true }),
-    makeRangeBox(jx - 1.7, jx + 1.7, 0, 2.6, jz - 1.05, jz + 0.55, { walkable: true }),
-    // Front parapet overlooking the enclosed pit
-    makeRangeBox(jx - 2.35, jx + 2.35, 0, 2.75, jz - 1.55, jz - 1.05),
-    // Tall outer pit walls blocking all ground and flank sightlines
+    // 3-step ascending jump staircase (0.80m steps, comfortable margin under 1.68m jump apex)
+    makeRangeBox(jx - 1.55, jx + 1.55, 0, 0.8, jz + 2.05, jz + 3.55, { walkable: true }),
+    makeRangeBox(jx - 1.55, jx + 1.55, 0, 1.6, jz + 0.55, jz + 2.05, { walkable: true }),
+    makeRangeBox(jx - 1.65, jx + 1.65, 0, 2.4, jz - 1.05, jz + 0.55, { walkable: true }),
+    // Front parapet nestled cleanly between side walls (zero coplanar corner overlap)
+    makeRangeBox(jx - 1.65, jx + 1.65, 0, 2.6, jz - 1.55, jz - 1.05),
+    // Tall outer pit walls (left/right stop cleanly at back wall seam jz - 5.35)
     makeRangeBox(jx - 2.35, jx + 2.35, 0, 3.65, jz - 6.05, jz - 5.35),
-    makeRangeBox(jx - 2.35, jx - 1.65, 0, 3.65, jz - 6.05, jz - 1.05),
-    makeRangeBox(jx + 1.65, jx + 2.35, 0, 3.65, jz - 6.05, jz - 1.05),
+    makeRangeBox(jx - 2.35, jx - 1.65, 0, 3.65, jz - 5.35, jz - 1.05),
+    makeRangeBox(jx + 1.65, jx + 2.35, 0, 3.65, jz - 5.35, jz - 1.05),
+    // Invisible player-only containment volume sealing the entire pit interior and walls (0..8m)
+    // so players can never drop over the parapet or hop over side walls into the pit hole
+    makeRangeBox(jx - 2.35, jx + 2.35, 0, 8.0, jz - 6.05, jz - 1.05, { playerOnly: true }),
   ];
 
   return {
@@ -1190,6 +1204,7 @@ export function isSegmentBlockedByBoxes(
   const dz = to.z - from.z;
 
   for (const b of boxes) {
+    if (b.playerOnly) continue;
     const minX = b.cx - b.w / 2;
     const maxX = b.cx + b.w / 2;
     const minY = b.minY;
@@ -1236,3 +1251,69 @@ export function isSegmentBlockedByBoxes(
   return false;
 }
 
+export const MIN_FPS_SENSITIVITY = 0.2;
+export const MAX_FPS_SENSITIVITY = 3.0;
+export const DEFAULT_FPS_SENSITIVITY = 1.0;
+
+export function clampFpsSensitivity(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_FPS_SENSITIVITY;
+  const clamped = Math.max(MIN_FPS_SENSITIVITY, Math.min(MAX_FPS_SENSITIVITY, value));
+  return Math.round(clamped * 20) / 20;
+}
+
+export function computeFpsLookDelta(
+  dx: number,
+  dy: number,
+  zoomScale: number,
+  sensitivity: number,
+): { dYaw: number; dPitch: number } {
+  const mult = zoomScale * clampFpsSensitivity(sensitivity);
+  return {
+    dYaw: -dx * 0.0023 * mult,
+    dPitch: -dy * 0.002 * mult,
+  };
+}
+
+export function step2dVirtualPointer(
+  currentX: number,
+  currentY: number,
+  dx: number,
+  dy: number,
+  width: number,
+  height: number,
+  sensitivity: number,
+): { x: number; y: number } {
+  const sens = clampFpsSensitivity(sensitivity);
+  const margin = 2;
+  const minX = Math.min(margin, Math.max(0, width * 0.5));
+  const maxX = Math.max(minX, width - margin);
+  const minY = Math.min(margin, Math.max(0, height * 0.5));
+  const maxY = Math.max(minY, height - margin);
+  return {
+    x: Math.max(minX, Math.min(maxX, currentX + dx * sens)),
+    y: Math.max(minY, Math.min(maxY, currentY + dy * sens)),
+  };
+}
+
+export const POINTER_LOCK_SETTLE_MS = 140;
+export const POINTER_LOCK_MAX_STEP_PX = 300;
+
+export function filterPointerLockDelta(
+  dx: number,
+  dy: number,
+  sinceLockMs: number,
+): { dx: number; dy: number } | null {
+  if (!Number.isFinite(sinceLockMs) || sinceLockMs < POINTER_LOCK_SETTLE_MS) {
+    return null;
+  }
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+    return null;
+  }
+  if (Math.abs(dx) > POINTER_LOCK_MAX_STEP_PX || Math.abs(dy) > POINTER_LOCK_MAX_STEP_PX) {
+    return null;
+  }
+  if (dx === 0 && dy === 0) {
+    return null;
+  }
+  return { dx, dy };
+}

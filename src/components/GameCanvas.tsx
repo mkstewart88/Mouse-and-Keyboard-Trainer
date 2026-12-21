@@ -8,6 +8,7 @@ import {
   handleArenaPointerDown,
   renderArenaMode,
   renderKeystoneMode,
+  resizeArenaState,
   triggerApexKeyAction,
   updateArenaMode,
   updateKeystoneMode,
@@ -20,9 +21,11 @@ import {
   ARMOR_CRACK_POINTS,
   DIRECTION_META,
   HAZARD_PENALTY,
+  clampFpsSensitivity,
   computeErraticVelocity,
   didPassLevel,
   evaluateVectorInput,
+  filterPointerLockDelta,
   generateShiftingMaze,
   getMazeLevelConfig,
   getOppositeDirection,
@@ -37,6 +40,7 @@ import {
   scoreTargetHit,
   scoreVectorInput,
   selectTargetKind,
+  step2dVirtualPointer,
 } from '../game/rules';
 import { drawSantaSleigh } from '../game/sleighSprite';
 import { drawTargetSprite } from '../game/targetSprites';
@@ -56,6 +60,7 @@ interface GameCanvasProps {
   phase: GamePhase;
   runNonce: number;
   bestScoreForMode: number;
+  aimSensitivity: number;
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onRunComplete: (summary: RunSummary) => void;
 }
@@ -178,6 +183,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   phase,
   runNonce,
   bestScoreForMode,
+  aimSensitivity,
   onHudUpdate,
   onRunComplete,
 }) => {
@@ -189,6 +195,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     level,
     phase,
     bestScoreForMode,
+    aimSensitivity,
     onHudUpdate,
     onRunComplete,
   });
@@ -197,6 +204,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     level,
     phase,
     bestScoreForMode,
+    aimSensitivity,
     onHudUpdate,
     onRunComplete,
   };
@@ -216,22 +224,34 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let height = container.clientHeight || window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    const resize = () => {
-      width = container.clientWidth || window.innerWidth;
-      height = container.clientHeight || window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.max(1, Math.floor(width * dpr));
-      canvas.height = Math.max(1, Math.floor(height * dpr));
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-    };
-    resize();
-
-    const resizeObserver = new ResizeObserver(resize);
-    resizeObserver.observe(container);
-
     const effects = new ArcadeEffectsPool();
     const pointer = { x: width * 0.5, y: height * 0.5, inside: false };
+    let wasLocked = false;
+    let lockedAtMs = 0;
+    let lockTransitionUntilMs = 0;
+    const is2dAimMode = (m: GameMode) => m === 'target' || m === 'crossfire' || m === 'apex';
+    const isLockedAimActive = () =>
+      document.pointerLockElement === canvas &&
+      propsRef.current.phase === 'playing' &&
+      is2dAimMode(propsRef.current.mode);
+    const syncReticleDataset = () => {
+      canvas.dataset.reticleX = String(Math.round(pointer.x));
+      canvas.dataset.reticleY = String(Math.round(pointer.y));
+      canvas.dataset.pointerLocked = document.pointerLockElement === canvas ? '1' : '0';
+    };
+    const syncLockEntry = (locked: boolean) => {
+      if (locked && !wasLocked) {
+        wasLocked = true;
+        lockedAtMs = performance.now();
+        lockTransitionUntilMs = 0;
+        pointer.inside = true;
+      } else if (!locked && wasLocked) {
+        wasLocked = false;
+      }
+    };
+    const handleLockPending = () => {
+      lockTransitionUntilMs = performance.now() + 650;
+    };
 
     const ambientTargets: AmbientTarget[] = [
       { xFrac: 0.78, yFrac: 0.28, r: 34, phase: 0.4, speed: 0.9 },
@@ -248,6 +268,41 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let runFinished = false;
     let hudEmitTimer = 0;
     let ambientTime = 0;
+
+    const resize = () => {
+      width = container.clientWidth || window.innerWidth;
+      height = container.clientHeight || window.innerHeight;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(1, Math.floor(width * dpr));
+      canvas.height = Math.max(1, Math.floor(height * dpr));
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      canvas.dataset.viewportW = String(Math.round(width));
+      canvas.dataset.viewportH = String(Math.round(height));
+
+      const clamped = step2dVirtualPointer(pointer.x, pointer.y, 0, 0, width, height, 1);
+      pointer.x = clamped.x;
+      pointer.y = clamped.y;
+      syncReticleDataset();
+
+      if (arenaState) {
+        resizeArenaState(arenaState, width, height);
+      }
+      if (targetState) {
+        const minX = 76;
+        const maxX = Math.max(minX + 60, width - 76);
+        const minY = 122;
+        const maxY = Math.max(minY + 60, height - 88);
+        for (const t of targetState.targets) {
+          t.x = Math.max(minX, Math.min(maxX, t.x));
+          t.y = Math.max(minY, Math.min(maxY, t.y));
+        }
+      }
+    };
+    resize();
+
+    const resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(container);
 
     const updateContainerAttrs = (
       score: number,
@@ -542,6 +597,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       hudEmitTimer = 0;
       const { mode: activeMode, level: activeLevel } = propsRef.current;
 
+      if (is2dAimMode(activeMode)) {
+        pointer.x = width * 0.5;
+        pointer.y = height * 0.5;
+        pointer.inside = true;
+        syncReticleDataset();
+      }
+
       targetState = null;
       mazeState = null;
       vectorState = null;
@@ -651,6 +713,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (runFinished) return;
       runFinished = true;
       heldKeysRef.current.clear();
+      if (document.pointerLockElement === canvas) {
+        document.exitPointerLock?.();
+      }
       if (summary.passed) {
         arcadeAudio.playLevelClear();
       } else {
@@ -662,41 +727,108 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const screenToWorld = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect();
+      const scaleX = rect.width > 0 ? width / rect.width : 1;
+      const scaleY = rect.height > 0 ? height / rect.height : 1;
       return {
-        x: clientX - rect.left,
-        y: clientY - rect.top,
+        x: Math.max(0, Math.min(width, (clientX - rect.left) * scaleX)),
+        y: Math.max(0, Math.min(height, (clientY - rect.top) * scaleY)),
       };
     };
 
+    const handleLockedMouseMove = (e: MouseEvent) => {
+      const locked = document.pointerLockElement === canvas;
+      syncLockEntry(locked);
+      if (!isLockedAimActive()) return;
+      const filtered = filterPointerLockDelta(
+        e.movementX,
+        e.movementY,
+        performance.now() - lockedAtMs,
+      );
+      if (!filtered) return;
+      const next = step2dVirtualPointer(
+        pointer.x,
+        pointer.y,
+        filtered.dx,
+        filtered.dy,
+        width,
+        height,
+        propsRef.current.aimSensitivity,
+      );
+      pointer.x = next.x;
+      pointer.y = next.y;
+      pointer.inside = true;
+      syncReticleDataset();
+    };
+
     const handlePointerMove = (e: PointerEvent) => {
+      syncLockEntry(document.pointerLockElement === canvas);
+      if (isLockedAimActive()) {
+        return;
+      }
       const pos = screenToWorld(e.clientX, e.clientY);
+      if (
+        performance.now() < lockTransitionUntilMs &&
+        ((e.clientX === 0 && e.clientY === 0) ||
+          Math.hypot(pos.x - pointer.x, pos.y - pointer.y) > 80)
+      ) {
+        return;
+      }
       pointer.x = pos.x;
       pointer.y = pos.y;
       pointer.inside = true;
+      syncReticleDataset();
     };
 
     const handlePointerLeave = () => {
+      if (document.pointerLockElement === canvas || performance.now() < lockTransitionUntilMs) {
+        return;
+      }
       pointer.inside = false;
     };
 
     const handlePointerDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
       const pos = screenToWorld(e.clientX, e.clientY);
-      pointer.x = pos.x;
-      pointer.y = pos.y;
-      pointer.inside = true;
 
       if (propsRef.current.phase !== 'playing') {
+        pointer.x = pos.x;
+        pointer.y = pos.y;
+        pointer.inside = true;
+        syncReticleDataset();
         return;
       }
 
-      if ((propsRef.current.mode === 'crossfire' || propsRef.current.mode === 'apex') && arenaState) {
-        handleArenaPointerDown(arenaState, pos.x, pos.y, effects);
+      const activeMode = propsRef.current.mode;
+      if (is2dAimMode(activeMode)) {
+        if (document.pointerLockElement !== canvas) {
+          pointer.x = pos.x;
+          pointer.y = pos.y;
+          pointer.inside = true;
+          syncReticleDataset();
+          if (e.pointerType !== 'touch') {
+            lockTransitionUntilMs = performance.now() + 650;
+            try {
+              const maybePromise = canvas.requestPointerLock?.() as unknown as Promise<void> | undefined;
+              if (maybePromise && typeof maybePromise.catch === 'function') {
+                maybePromise.catch(() => {});
+              }
+            } catch {
+              // Ignore pointer lock rejection in headless or restricted contexts
+            }
+          }
+        }
+      }
+
+      const aimX = pointer.x;
+      const aimY = pointer.y;
+
+      if ((activeMode === 'crossfire' || activeMode === 'apex') && arenaState) {
+        handleArenaPointerDown(arenaState, aimX, aimY, effects);
         emitHud(true);
         return;
       }
 
-      if (propsRef.current.mode !== 'target' || !targetState) {
+      if (activeMode !== 'target' || !targetState) {
         return;
       }
       targetState.reticleRecoil = 1;
@@ -706,7 +838,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       let hitDist = Infinity;
       for (let i = targetState.targets.length - 1; i >= 0; i--) {
         const t = targetState.targets[i];
-        const dist = Math.hypot(pos.x - t.x, pos.y - t.y);
+        const dist = Math.hypot(aimX - t.x, aimY - t.y);
         if (dist <= t.radius + 4) {
           hitIndex = i;
           hitDist = Math.min(dist, t.radius);
@@ -737,7 +869,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (hit.kind === 'armored' && hit.hp > 1) {
           hit.hp -= 1;
           hit.ageMs = Math.min(hit.ageMs, hit.lifetimeMs * 0.42);
-          const pushAng = Math.atan2(hit.y - pos.y, hit.x - pos.x);
+          const pushAng = Math.atan2(hit.y - aimY, hit.x - aimX);
           hit.vx += Math.cos(pushAng) * 34;
           hit.vy += Math.sin(pushAng) * 34;
           targetState.score += ARMOR_CRACK_POINTS;
@@ -862,8 +994,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         targetState.misses += 1;
         targetState.streak = 0;
         arcadeAudio.playMiss();
-        effects.spawnRing(pos.x, pos.y, '#e8453c', 22);
-        effects.spawnPopup(pos.x, pos.y - 6, 'MISS', '', '#e8453c');
+        effects.spawnRing(aimX, aimY, '#e8453c', 22);
+        effects.spawnPopup(aimX, aimY - 6, 'MISS', '', '#e8453c');
         effects.addTrauma(0.16);
         emitHud(true);
       }
@@ -923,9 +1055,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       heldKeysRef.current.clear();
     };
 
+    const handlePointerLockChange = () => {
+      syncLockEntry(document.pointerLockElement === canvas);
+      syncReticleDataset();
+    };
+
+    document.addEventListener('mousemove', handleLockedMouseMove);
+    canvas.addEventListener('arcade-lock-pending', handleLockPending);
     canvas.addEventListener('pointermove', handlePointerMove);
     canvas.addEventListener('pointerleave', handlePointerLeave);
     canvas.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('pointerlockchange', handlePointerLockChange);
+    document.addEventListener('fullscreenchange', resize);
+    window.addEventListener('resize', resize);
     window.addEventListener('keydown', handleKeyDown, { passive: false });
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('blur', clearInputs);
@@ -1668,13 +1810,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.restore();
       }
 
+      const sens = clampFpsSensitivity(propsRef.current.aimSensitivity);
+      const needsLockPrompt =
+        Math.abs(sens - 1) >= 1e-4 && document.pointerLockElement !== canvas;
+
       if (propsRef.current.level === 1 && targetState.hits === 0 && targetState.elapsedSec < 5) {
         ctx.save();
         ctx.font = '600 12px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         ctx.fillStyle = '#9aa3b5';
         ctx.fillText(
-          'CLICK NEAR THE GOLD BULLSEYE FASTER FOR HIGHER MULTIPLIERS',
+          needsLockPrompt
+            ? `CLICK ARENA TO ENGAGE ${sens.toFixed(2)}× SENSITIVITY LOCK`
+            : 'CLICK NEAR THE GOLD BULLSEYE FASTER FOR HIGHER MULTIPLIERS',
           width * 0.5,
           height - 26,
         );
@@ -1684,11 +1832,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (propsRef.current.level >= 3) parts.push('VIOLET: ZIGZAG', 'PINK: BLINK', 'RED X: AVOID');
         if (propsRef.current.level >= 4) parts.push('ORANGE: SHRINK', 'TEAL: SPLIT');
         parts.push('GOLD STAR: 1.8×');
+        if (needsLockPrompt) parts.push(`CLICK TO LOCK ${sens.toFixed(2)}× AIM`);
         ctx.save();
         ctx.font = '600 11px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         ctx.fillStyle = '#9aa3b5';
         ctx.fillText(parts.join('  ·  '), width * 0.5, height - 22);
+        ctx.restore();
+      } else if (needsLockPrompt) {
+        ctx.save();
+        ctx.font = '600 11px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#9aa3b5';
+        ctx.fillText(
+          `CLICK ARENA TO ENGAGE ${sens.toFixed(2)}× SENSITIVITY LOCK`,
+          width * 0.5,
+          height - 22,
+        );
         ctx.restore();
       }
     };
@@ -2199,13 +2359,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     return () => {
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
+      document.removeEventListener('mousemove', handleLockedMouseMove);
+      canvas.removeEventListener('arcade-lock-pending', handleLockPending);
       canvas.removeEventListener('pointermove', handlePointerMove);
       canvas.removeEventListener('pointerleave', handlePointerLeave);
       canvas.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('pointerlockchange', handlePointerLockChange);
+      document.removeEventListener('fullscreenchange', resize);
+      window.removeEventListener('resize', resize);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', clearInputs);
       document.removeEventListener('visibilitychange', clearInputs);
+      if (document.pointerLockElement === canvas) {
+        document.exitPointerLock?.();
+      }
     };
   }, []);
 
@@ -2217,10 +2385,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   }, [runNonce]);
 
   useEffect(() => {
-    if (phase !== 'playing') {
-      heldKeysRef.current.clear();
+    if (phase !== 'playing' || (mode !== 'target' && mode !== 'crossfire' && mode !== 'apex')) {
+      if (phase !== 'playing') {
+        heldKeysRef.current.clear();
+      }
+      if (document.pointerLockElement === canvasRef.current) {
+        document.exitPointerLock?.();
+      }
     }
-  }, [phase]);
+  }, [phase, mode]);
 
   const hideNativeCursor =
     phase === 'playing' && (mode === 'target' || mode === 'crossfire' || mode === 'apex');

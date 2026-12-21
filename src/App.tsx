@@ -3,9 +3,11 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth } from './firebase/config';
 import {
   clearPlayerGlobalScores,
-  loadLocalProgress,
+  clearStoredGuestProgress,
+  createGuestProgress,
+  loadFpsSensitivity,
   loadOrCreateUserProfile,
-  saveLocalProgress,
+  saveFpsSensitivity,
   signInWithGoogle,
   signOutPlayer,
   submitGlobalScore,
@@ -61,6 +63,60 @@ function buildInitialHud(mode: GameMode, level: number): HudSnapshot {
   };
 }
 
+function applyRunToProgress(
+  prev: PlayerProgress,
+  run: RunSummary,
+  signedIn: boolean,
+): PlayerProgress {
+  const unlockedNext = run.passed ? run.level + 1 : run.level;
+  const nextBest = signedIn ? Math.max(prev.localBestScores[run.mode], run.score) : 0;
+  return {
+    ...prev,
+    targetHighestLevel:
+      run.mode === 'target'
+        ? Math.max(prev.targetHighestLevel, unlockedNext)
+        : prev.targetHighestLevel,
+    mazeHighestLevel:
+      run.mode === 'maze'
+        ? Math.max(prev.mazeHighestLevel, unlockedNext)
+        : prev.mazeHighestLevel,
+    vectorHighestLevel:
+      run.mode === 'vector'
+        ? Math.max(prev.vectorHighestLevel, unlockedNext)
+        : prev.vectorHighestLevel,
+    crossfireHighestLevel:
+      run.mode === 'crossfire'
+        ? Math.max(prev.crossfireHighestLevel, unlockedNext)
+        : prev.crossfireHighestLevel,
+    keystoneHighestLevel:
+      run.mode === 'keystone'
+        ? Math.max(prev.keystoneHighestLevel, unlockedNext)
+        : prev.keystoneHighestLevel,
+    apexHighestLevel:
+      run.mode === 'apex'
+        ? Math.max(prev.apexHighestLevel, unlockedNext)
+        : prev.apexHighestLevel,
+    fpsHighestLevel:
+      run.mode === 'fps'
+        ? Math.max(prev.fpsHighestLevel, unlockedNext)
+        : prev.fpsHighestLevel,
+    localBestScores: signedIn
+      ? {
+          ...prev.localBestScores,
+          [run.mode]: nextBest,
+        }
+      : {
+          target: 0,
+          maze: 0,
+          vector: 0,
+          crossfire: 0,
+          keystone: 0,
+          apex: 0,
+          fps: 0,
+        },
+  };
+}
+
 function ArcadeApp() {
   const initQuery = useRef(readInitialQuery()).current;
 
@@ -71,14 +127,28 @@ function ArcadeApp() {
   const [muted, setMuted] = useState<boolean>(false);
   const [musicMuted, setMusicMuted] = useState<boolean>(false);
 
-  const [progress, setProgress] = useState<PlayerProgress>(() => loadLocalProgress());
+  const [progress, setProgress] = useState<PlayerProgress>(() => {
+    clearStoredGuestProgress();
+    return createGuestProgress();
+  });
   const [hud, setHud] = useState<HudSnapshot>(() => buildInitialHud(initQuery.mode, 1));
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [leaderboardOpen, setLeaderboardOpen] = useState<boolean>(false);
+  const [leaderboardRevision, setLeaderboardRevision] = useState<number>(0);
 
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(false);
   const [cloudSyncNote, setCloudSyncNote] = useState<string>('');
+  const [fpsSensitivity, setFpsSensitivity] = useState<number>(() => loadFpsSensitivity());
+
+  const handleChangeSensitivity = useCallback((nextValue: number) => {
+    setFpsSensitivity(saveFpsSensitivity(nextValue));
+  }, []);
+
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
+  const userRef = useRef(user);
+  userRef.current = user;
 
   // Mirror state machine to document.body.dataset.state & sync procedural music mix
   useEffect(() => {
@@ -88,16 +158,33 @@ function ArcadeApp() {
 
   // Firebase auth state listener
   useEffect(() => {
+    clearStoredGuestProgress();
     if (!auth) return;
+    let active = true;
     const unsub = onAuthStateChanged(auth, (nextUser) => {
+      if (!active) return;
       setUser(nextUser);
+      userRef.current = nextUser;
       if (nextUser) {
-        loadOrCreateUserProfile(nextUser, loadLocalProgress())
-          .then((merged) => setProgress(merged))
-          .catch((err) => console.error('Profile sync failed:', err));
+        loadOrCreateUserProfile(nextUser)
+          .then((cloudProgress) => {
+            if (!active) return;
+            setProgress(cloudProgress);
+            setCloudSyncNote('');
+          })
+          .catch((err) => {
+            console.error('Profile sync failed:', err);
+          });
+      } else {
+        setProgress(createGuestProgress());
+        setLevel(1);
+        setCloudSyncNote('');
       }
     });
-    return unsub;
+    return () => {
+      active = false;
+      unsub();
+    };
   }, []);
 
   const blurActiveElement = () => {
@@ -134,6 +221,24 @@ function ArcadeApp() {
     setLevel(nextLevel);
   }, []);
 
+  const request2dPointerLock = useCallback((targetMode: GameMode) => {
+    if (targetMode !== 'target' && targetMode !== 'crossfire' && targetMode !== 'apex') {
+      return;
+    }
+    const canvasEl = document.querySelector<HTMLCanvasElement>('[data-testid="arcade-canvas"]');
+    if (canvasEl && document.pointerLockElement !== canvasEl) {
+      canvasEl.dispatchEvent(new Event('arcade-lock-pending'));
+      try {
+        const maybePromise = canvasEl.requestPointerLock?.() as unknown as Promise<void> | undefined;
+        if (maybePromise && typeof maybePromise.catch === 'function') {
+          maybePromise.catch(() => {});
+        }
+      } catch {
+        // Ignore pointer lock rejection in restricted contexts
+      }
+    }
+  }, []);
+
   const startRun = useCallback((nextLevel?: number) => {
     blurActiveElement();
     arcadeAudio.playUiSelect();
@@ -146,7 +251,8 @@ function ArcadeApp() {
     document.body.dataset.state = 'playing';
     setPhase('playing');
     setRunNonce((n) => n + 1);
-  }, []);
+    request2dPointerLock(mode);
+  }, [mode, request2dPointerLock]);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = arcadeAudio.toggleMute();
@@ -173,118 +279,81 @@ function ArcadeApp() {
     setPhase('title');
   }, []);
 
-  const handleRunComplete = useCallback(
-    (run: RunSummary) => {
-      setSummary(run);
-      setPhase('gameover');
+  const handleRunComplete = useCallback((run: RunSummary) => {
+    const activeUser = userRef.current ?? auth?.currentUser ?? null;
+    const signedIn = Boolean(activeUser);
+    const updated = applyRunToProgress(progressRef.current, run, signedIn);
 
-      setProgress((prev) => {
-        const nextBest = Math.max(prev.localBestScores[run.mode], run.score);
-        const unlockedNext = run.passed ? run.level + 1 : run.level;
-        const updated: PlayerProgress = {
-          ...prev,
-          targetHighestLevel:
-            run.mode === 'target'
-              ? Math.max(prev.targetHighestLevel, unlockedNext)
-              : prev.targetHighestLevel,
-          mazeHighestLevel:
-            run.mode === 'maze'
-              ? Math.max(prev.mazeHighestLevel, unlockedNext)
-              : prev.mazeHighestLevel,
-          vectorHighestLevel:
-            run.mode === 'vector'
-              ? Math.max(prev.vectorHighestLevel, unlockedNext)
-              : prev.vectorHighestLevel,
-          crossfireHighestLevel:
-            run.mode === 'crossfire'
-              ? Math.max(prev.crossfireHighestLevel, unlockedNext)
-              : prev.crossfireHighestLevel,
-          keystoneHighestLevel:
-            run.mode === 'keystone'
-              ? Math.max(prev.keystoneHighestLevel, unlockedNext)
-              : prev.keystoneHighestLevel,
-          apexHighestLevel:
-            run.mode === 'apex'
-              ? Math.max(prev.apexHighestLevel, unlockedNext)
-              : prev.apexHighestLevel,
-          fpsHighestLevel:
-            run.mode === 'fps'
-              ? Math.max(prev.fpsHighestLevel, unlockedNext)
-              : prev.fpsHighestLevel,
-          localBestScores: {
-            ...prev.localBestScores,
-            [run.mode]: nextBest,
-          },
-        };
-        saveLocalProgress(updated);
+    setSummary(run);
+    setPhase('gameover');
+    setProgress(updated);
 
-        if (user) {
-          if (run.passed) {
-            void syncUnlockedLevelsToCloud(user, updated).catch((err) =>
-              console.error('Level sync failed:', err),
-            );
+    if (!activeUser) {
+      return;
+    }
+
+    if (run.passed) {
+      void syncUnlockedLevelsToCloud(activeUser, updated).catch((err) =>
+        console.error('Level sync failed:', err),
+      );
+    }
+
+    if (run.score > 0) {
+      if (!activeUser.emailVerified) {
+        setCloudSyncNote('Verify your account email to post global scores.');
+        return;
+      }
+      submitGlobalScore(
+        activeUser,
+        updated.callsign,
+        run.mode,
+        run.score,
+        run.level,
+        run.precisionMetric,
+      )
+        .then((status) => {
+          if (status === 'CREATED' || status === 'UPDATED') {
+            setCloudSyncNote(`New global record posted as ${updated.callsign}`);
+            setLeaderboardRevision((v) => v + 1);
+          } else if (status === 'KEPT_EXISTING') {
+            setCloudSyncNote(`Higher global best kept for ${updated.callsign}`);
           }
-          if (run.score > 0) {
-            submitGlobalScore(
-              user,
-              updated.callsign,
-              run.mode,
-              run.score,
-              run.level,
-              run.precisionMetric,
-            )
-              .then((status) => {
-                if (status === 'CREATED' || status === 'UPDATED') {
-                  setCloudSyncNote(`New global record posted as ${updated.callsign}`);
-                } else if (status === 'KEPT_EXISTING') {
-                  setCloudSyncNote(`Higher global best kept for ${updated.callsign}`);
-                }
-              })
-              .catch((err) => {
-                console.error('Score submit failed:', err);
-                setCloudSyncNote('Could not sync score to global leaderboard.');
-              });
-          }
-        }
-        return updated;
-      });
-    },
-    [user],
-  );
+        })
+        .catch((err) => {
+          console.error('Score submit failed:', err);
+          setCloudSyncNote('Could not sync score to global leaderboard.');
+        });
+    }
+  }, []);
 
   const handleSignIn = useCallback(async () => {
     if (!auth) {
-      setCloudSyncNote('Cloud leaderboards require a local Firebase config file.');
+      setCloudSyncNote('Cloud leaderboards require a Firebase config file.');
       return;
     }
     setAuthLoading(true);
     try {
       const signedInUser = await signInWithGoogle();
-      const merged = await loadOrCreateUserProfile(signedInUser, progress);
-      setProgress(merged);
-      if (summary && summary.score > 0) {
-        const res = await submitGlobalScore(
-          signedInUser,
-          merged.callsign,
-          summary.mode,
-          summary.score,
-          summary.level,
-          summary.precisionMetric,
-        );
-        if (res === 'CREATED' || res === 'UPDATED') {
-          setCloudSyncNote(`Global record posted as ${merged.callsign}`);
-        }
-      }
+      setUser(signedInUser);
+      userRef.current = signedInUser;
+      const cloudProfile = await loadOrCreateUserProfile(signedInUser);
+      setProgress(cloudProfile);
+      setCloudSyncNote('');
+      setLeaderboardRevision((v) => v + 1);
     } catch (err) {
       console.error('Google sign-in failed:', err);
     } finally {
       setAuthLoading(false);
     }
-  }, [progress, summary]);
+  }, []);
 
   const handleSignOut = useCallback(async () => {
     try {
       await signOutPlayer();
+      setUser(null);
+      userRef.current = null;
+      setProgress(createGuestProgress());
+      setLevel(1);
       setCloudSyncNote('');
     } catch (err) {
       console.error('Sign out failed:', err);
@@ -293,28 +362,24 @@ function ArcadeApp() {
 
   const handleSaveCallsign = useCallback(
     async (nextCallsign: string) => {
-      if (!user) return;
-      const saved = await updateCloudCallsign(user, nextCallsign);
-      setProgress((prev) => {
-        const next = { ...prev, callsign: saved };
-        saveLocalProgress(next);
-        return next;
-      });
+      const activeUser = user ?? auth?.currentUser ?? null;
+      if (!activeUser) return;
+      const saved = await updateCloudCallsign(activeUser, nextCallsign);
+      setProgress((prev) => ({ ...prev, callsign: saved }));
+      setLeaderboardRevision((v) => v + 1);
     },
     [user],
   );
 
   const handleClearMyScores = useCallback(async () => {
-    setProgress((prev) => {
-      const next: PlayerProgress = {
-        ...prev,
-        localBestScores: { target: 0, maze: 0, vector: 0, crossfire: 0, keystone: 0, apex: 0, fps: 0 },
-      };
-      saveLocalProgress(next);
-      return next;
-    });
-    if (user) {
-      await clearPlayerGlobalScores(user);
+    const activeUser = user ?? auth?.currentUser ?? null;
+    setProgress((prev) => ({
+      ...prev,
+      localBestScores: { target: 0, maze: 0, vector: 0, crossfire: 0, keystone: 0, apex: 0, fps: 0 },
+    }));
+    if (activeUser) {
+      await clearPlayerGlobalScores(activeUser);
+      setLeaderboardRevision((v) => v + 1);
     }
   }, [user]);
 
@@ -372,7 +437,8 @@ function ArcadeApp() {
           level={level}
           phase={phase}
           runNonce={runNonce}
-          bestScoreForMode={progress.localBestScores[mode]}
+          bestScoreForMode={user ? progress.localBestScores[mode] : 0}
+          aimSensitivity={fpsSensitivity}
           onHudUpdate={setHud}
           onRunComplete={handleRunComplete}
         />
@@ -383,7 +449,8 @@ function ArcadeApp() {
           level={level}
           phase={phase}
           runNonce={runNonce}
-          bestScoreForMode={progress.localBestScores.fps}
+          bestScoreForMode={user ? progress.localBestScores.fps : 0}
+          fpsSensitivity={fpsSensitivity}
           onHudUpdate={setHud}
           onRunComplete={handleRunComplete}
         />
@@ -396,6 +463,8 @@ function ArcadeApp() {
           progress={progress}
           user={user}
           authLoading={authLoading}
+          fpsSensitivity={fpsSensitivity}
+          onChangeSensitivity={handleChangeSensitivity}
           onSelectMode={handleSelectMode}
           onSelectLevel={handleSelectLevel}
           onStart={() => startRun()}
@@ -423,9 +492,12 @@ function ArcadeApp() {
         user={user}
         callsign={progress.callsign}
         cloudSyncNote={cloudSyncNote}
+        fpsSensitivity={fpsSensitivity}
+        onChangeSensitivity={handleChangeSensitivity}
         onResume={() => {
           blurActiveElement();
           setPhase('playing');
+          request2dPointerLock(mode);
         }}
         onRestart={() => startRun()}
         onNextLevel={() => startRun(level + 1)}
@@ -437,6 +509,7 @@ function ArcadeApp() {
       <LeaderboardModal
         open={leaderboardOpen}
         initialMode={mode}
+        refreshKey={leaderboardRevision}
         user={user}
         callsign={progress.callsign}
         onClose={() => setLeaderboardOpen(false)}

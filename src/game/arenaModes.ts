@@ -1160,6 +1160,24 @@ export function updateArenaMode(
   }
 }
 
+export function resizeArenaState(state: ArenaModeState, width: number, height: number): void {
+  state.width = Math.max(1, width);
+  state.height = Math.max(1, height);
+  const topBound = 108;
+  const botBound = state.mode === 'apex' ? state.height - 102 : state.height - 56;
+  state.px = Math.max(38, Math.min(Math.max(38, state.width - 38), state.px));
+  state.py = Math.max(topBound, Math.min(Math.max(topBound, botBound), state.py));
+
+  const minX = 72;
+  const maxX = Math.max(minX + 40, state.width - 72);
+  const minY = 122;
+  const maxY = Math.max(minY + 40, state.mode === 'apex' ? state.height - 116 : state.height - 70);
+  for (const t of state.targets) {
+    t.x = Math.max(minX, Math.min(maxX, t.x));
+    t.y = Math.max(minY, Math.min(maxY, t.y));
+  }
+}
+
 export function buildArenaHud(state: ArenaModeState): HudSnapshot {
   return {
     mode: state.mode,

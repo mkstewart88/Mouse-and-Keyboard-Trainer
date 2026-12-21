@@ -21,23 +21,53 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from './config';
 import {
   ALL_GAME_MODES,
+  LEADERBOARD_MAX_ENTRIES,
   clampLevel,
   clampPrecisionMetric,
   clampScore,
+  dedupeTopLeaderboardEntries,
   isValidCallsign,
   isValidId,
   leaderboardCollectionForMode,
   sanitizeCallsign,
   type GameMode,
 } from './validation';
+import {
+  DEFAULT_FPS_SENSITIVITY,
+  clampFpsSensitivity,
+} from '../game/rules';
 import type { LeaderboardRecord, PlayerProgress } from '../game/types';
 
 const LEGACY_STORAGE_KEY = 'input_arcade_progress_v1';
 const LOCAL_STORAGE_KEY = 'input_arcade_progress_v2';
+const SENSITIVITY_STORAGE_KEY = 'input_arcade_fps_sensitivity_v1';
 
-export function loadLocalProgress(): PlayerProgress {
-  const fallback: PlayerProgress = {
-    callsign: 'PLAYER 1',
+export function loadFpsSensitivity(): number {
+  if (typeof window === 'undefined') return DEFAULT_FPS_SENSITIVITY;
+  try {
+    const raw = window.localStorage.getItem(SENSITIVITY_STORAGE_KEY);
+    if (!raw) return DEFAULT_FPS_SENSITIVITY;
+    return clampFpsSensitivity(Number(raw));
+  } catch {
+    return DEFAULT_FPS_SENSITIVITY;
+  }
+}
+
+export function saveFpsSensitivity(value: number): number {
+  const clean = clampFpsSensitivity(value);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(SENSITIVITY_STORAGE_KEY, clean.toFixed(2));
+    } catch {
+      // Ignore storage access errors in restricted iframe environments.
+    }
+  }
+  return clean;
+}
+
+export function createGuestProgress(): PlayerProgress {
+  return {
+    callsign: 'GUEST',
     targetHighestLevel: 1,
     mazeHighestLevel: 1,
     vectorHighestLevel: 1,
@@ -45,47 +75,25 @@ export function loadLocalProgress(): PlayerProgress {
     keystoneHighestLevel: 1,
     apexHighestLevel: 1,
     fpsHighestLevel: 1,
-    localBestScores: { target: 0, maze: 0, vector: 0, crossfire: 0, keystone: 0, apex: 0, fps: 0 },
+    localBestScores: {
+      target: 0,
+      maze: 0,
+      vector: 0,
+      crossfire: 0,
+      keystone: 0,
+      apex: 0,
+      fps: 0,
+    },
   };
-  if (typeof window === 'undefined') return fallback;
-  try {
-    // Clear legacy storage key so previous local scores stay wiped cleanly.
-    if (window.localStorage.getItem(LEGACY_STORAGE_KEY)) {
-      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
-    }
-    const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
-    return {
-      callsign: sanitizeCallsign(parsed.callsign || 'PLAYER 1'),
-      targetHighestLevel: clampLevel(parsed.targetHighestLevel ?? 1),
-      mazeHighestLevel: clampLevel(parsed.mazeHighestLevel ?? 1),
-      vectorHighestLevel: clampLevel(parsed.vectorHighestLevel ?? 1),
-      crossfireHighestLevel: clampLevel(parsed.crossfireHighestLevel ?? 1),
-      keystoneHighestLevel: clampLevel(parsed.keystoneHighestLevel ?? 1),
-      apexHighestLevel: clampLevel(parsed.apexHighestLevel ?? 1),
-      fpsHighestLevel: clampLevel(parsed.fpsHighestLevel ?? 1),
-      localBestScores: {
-        target: Math.max(0, Math.round(parsed.localBestScores?.target ?? 0)),
-        maze: Math.max(0, Math.round(parsed.localBestScores?.maze ?? 0)),
-        vector: Math.max(0, Math.round(parsed.localBestScores?.vector ?? 0)),
-        crossfire: Math.max(0, Math.round(parsed.localBestScores?.crossfire ?? 0)),
-        keystone: Math.max(0, Math.round(parsed.localBestScores?.keystone ?? 0)),
-        apex: Math.max(0, Math.round(parsed.localBestScores?.apex ?? 0)),
-        fps: Math.max(0, Math.round(parsed.localBestScores?.fps ?? 0)),
-      },
-    };
-  } catch {
-    return fallback;
-  }
 }
 
-export function saveLocalProgress(progress: PlayerProgress): void {
+export function clearStoredGuestProgress(): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(progress));
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    window.localStorage.removeItem(LOCAL_STORAGE_KEY);
   } catch {
-    // Ignore storage quota errors in restricted iframe environments.
+    // Ignore storage access errors in restricted iframe environments.
   }
 }
 
@@ -104,80 +112,103 @@ export async function signOutPlayer(): Promise<void> {
   await signOut(auth);
 }
 
-export async function loadOrCreateUserProfile(
-  user: User,
-  local: PlayerProgress,
-): Promise<PlayerProgress> {
-  if (!db || !isValidId(user.uid)) return local;
+async function fetchUserPersonalBestScores(
+  uid: string,
+): Promise<PlayerProgress['localBestScores']> {
+  const bests: PlayerProgress['localBestScores'] = {
+    target: 0,
+    maze: 0,
+    vector: 0,
+    crossfire: 0,
+    keystone: 0,
+    apex: 0,
+    fps: 0,
+  };
+  if (!db || !isValidId(uid)) return bests;
+
+  const results = await Promise.all(
+    ALL_GAME_MODES.map(async (mode) => {
+      const colName = leaderboardCollectionForMode(mode);
+      try {
+        const snap = await getDoc(doc(db!, colName, uid));
+        if (snap.exists()) {
+          const score = Number(snap.data().score ?? 0);
+          return [mode, Number.isFinite(score) ? Math.max(0, Math.round(score)) : 0] as const;
+        }
+      } catch (err) {
+        console.warn(`Could not hydrate personal best for ${mode}:`, err);
+      }
+      return [mode, 0] as const;
+    }),
+  );
+
+  for (const [mode, score] of results) {
+    bests[mode] = score;
+  }
+  return bests;
+}
+
+export async function loadOrCreateUserProfile(user: User): Promise<PlayerProgress> {
+  const defaultCallsign = sanitizeCallsign(
+    user.displayName?.split(' ')[0]?.toUpperCase() ||
+      user.email?.split('@')[0]?.toUpperCase() ||
+      'PLAYER 1',
+  );
+  const fallback: PlayerProgress = {
+    ...createGuestProgress(),
+    callsign: defaultCallsign,
+  };
+
+  if (!db || !isValidId(user.uid)) return fallback;
+
   const profilePath = `users/${user.uid}`;
   const profileRef = doc(db, 'users', user.uid);
   try {
-    const snap = await getDoc(profileRef);
+    const [snap, cloudBestScores] = await Promise.all([
+      getDoc(profileRef),
+      fetchUserPersonalBestScores(user.uid),
+    ]);
+
     if (snap.exists()) {
       const data = snap.data();
-      const merged: PlayerProgress = {
-        callsign: isValidCallsign(data.callsign) ? data.callsign : local.callsign,
-        targetHighestLevel: Math.max(
-          local.targetHighestLevel,
-          clampLevel(Number(data.targetHighestLevel ?? 1)),
-        ),
-        mazeHighestLevel: Math.max(
-          local.mazeHighestLevel,
-          clampLevel(Number(data.mazeHighestLevel ?? 1)),
-        ),
-        vectorHighestLevel: Math.max(
-          local.vectorHighestLevel,
-          clampLevel(Number(data.vectorHighestLevel ?? 1)),
-        ),
-        crossfireHighestLevel: Math.max(
-          local.crossfireHighestLevel,
-          clampLevel(Number(data.crossfireHighestLevel ?? 1)),
-        ),
-        keystoneHighestLevel: Math.max(
-          local.keystoneHighestLevel,
-          clampLevel(Number(data.keystoneHighestLevel ?? 1)),
-        ),
-        apexHighestLevel: Math.max(
-          local.apexHighestLevel,
-          clampLevel(Number(data.apexHighestLevel ?? 1)),
-        ),
-        fpsHighestLevel: Math.max(
-          local.fpsHighestLevel,
-          clampLevel(Number(data.fpsHighestLevel ?? 1)),
-        ),
-        localBestScores: { ...local.localBestScores },
+      return {
+        callsign: isValidCallsign(data.callsign) ? data.callsign : defaultCallsign,
+        targetHighestLevel: clampLevel(Number(data.targetHighestLevel ?? 1)),
+        mazeHighestLevel: clampLevel(Number(data.mazeHighestLevel ?? 1)),
+        vectorHighestLevel: clampLevel(Number(data.vectorHighestLevel ?? 1)),
+        crossfireHighestLevel: clampLevel(Number(data.crossfireHighestLevel ?? 1)),
+        keystoneHighestLevel: clampLevel(Number(data.keystoneHighestLevel ?? 1)),
+        apexHighestLevel: clampLevel(Number(data.apexHighestLevel ?? 1)),
+        fpsHighestLevel: clampLevel(Number(data.fpsHighestLevel ?? 1)),
+        localBestScores: cloudBestScores,
       };
-      saveLocalProgress(merged);
-      return merged;
     }
 
     if (!user.emailVerified) {
-      return local;
+      return {
+        ...fallback,
+        localBestScores: cloudBestScores,
+      };
     }
 
-    const defaultCallsign = sanitizeCallsign(
-      user.displayName?.split(' ')[0]?.toUpperCase() || local.callsign || 'PLAYER 1',
-    );
     await setDoc(profileRef, {
       uid: user.uid,
       callsign: defaultCallsign,
-      targetHighestLevel: clampLevel(local.targetHighestLevel),
-      mazeHighestLevel: clampLevel(local.mazeHighestLevel),
-      vectorHighestLevel: clampLevel(local.vectorHighestLevel),
-      crossfireHighestLevel: clampLevel(local.crossfireHighestLevel),
-      keystoneHighestLevel: clampLevel(local.keystoneHighestLevel),
-      apexHighestLevel: clampLevel(local.apexHighestLevel),
-      fpsHighestLevel: clampLevel(local.fpsHighestLevel),
+      targetHighestLevel: 1,
+      mazeHighestLevel: 1,
+      vectorHighestLevel: 1,
+      crossfireHighestLevel: 1,
+      keystoneHighestLevel: 1,
+      apexHighestLevel: 1,
+      fpsHighestLevel: 1,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
-    const created: PlayerProgress = {
-      ...local,
-      callsign: defaultCallsign,
+    return {
+      ...fallback,
+      localBestScores: cloudBestScores,
     };
-    saveLocalProgress(created);
-    return created;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, profilePath);
   }
@@ -189,15 +220,32 @@ export async function updateCloudCallsign(user: User, rawCallsign: string): Prom
 
   const profileRef = doc(db, 'users', user.uid);
   try {
-    await updateDoc(profileRef, {
-      callsign,
-      updatedAt: serverTimestamp(),
-    });
+    const profileSnap = await getDoc(profileRef);
+    if (!profileSnap.exists()) {
+      await setDoc(profileRef, {
+        uid: user.uid,
+        callsign,
+        targetHighestLevel: 1,
+        mazeHighestLevel: 1,
+        vectorHighestLevel: 1,
+        crossfireHighestLevel: 1,
+        keystoneHighestLevel: 1,
+        apexHighestLevel: 1,
+        fpsHighestLevel: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(profileRef, {
+        callsign,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${user.uid}`);
   }
 
-  // Also sync callsign on any existing leaderboard entries owned by this user.
+  // Sync callsign on any existing leaderboard entries owned by this user.
   for (const mode of ALL_GAME_MODES) {
     const colName = leaderboardCollectionForMode(mode);
     const entryRef = doc(db, colName, user.uid);
@@ -222,17 +270,31 @@ export async function syncUnlockedLevelsToCloud(
 ): Promise<void> {
   if (!db || !isValidId(user.uid) || !user.emailVerified) return;
   const profileRef = doc(db, 'users', user.uid);
+  const levelFields = {
+    targetHighestLevel: clampLevel(progress.targetHighestLevel),
+    mazeHighestLevel: clampLevel(progress.mazeHighestLevel),
+    vectorHighestLevel: clampLevel(progress.vectorHighestLevel),
+    crossfireHighestLevel: clampLevel(progress.crossfireHighestLevel),
+    keystoneHighestLevel: clampLevel(progress.keystoneHighestLevel),
+    apexHighestLevel: clampLevel(progress.apexHighestLevel),
+    fpsHighestLevel: clampLevel(progress.fpsHighestLevel),
+  };
   try {
-    await updateDoc(profileRef, {
-      targetHighestLevel: clampLevel(progress.targetHighestLevel),
-      mazeHighestLevel: clampLevel(progress.mazeHighestLevel),
-      vectorHighestLevel: clampLevel(progress.vectorHighestLevel),
-      crossfireHighestLevel: clampLevel(progress.crossfireHighestLevel),
-      keystoneHighestLevel: clampLevel(progress.keystoneHighestLevel),
-      apexHighestLevel: clampLevel(progress.apexHighestLevel),
-      fpsHighestLevel: clampLevel(progress.fpsHighestLevel),
-      updatedAt: serverTimestamp(),
-    });
+    const snap = await getDoc(profileRef);
+    if (!snap.exists()) {
+      await setDoc(profileRef, {
+        uid: user.uid,
+        callsign: sanitizeCallsign(progress.callsign),
+        ...levelFields,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(profileRef, {
+        ...levelFields,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${user.uid}`);
   }
@@ -249,7 +311,7 @@ export async function fetchGlobalLeaderboard(mode: GameMode): Promise<Leaderboar
       collection(db, colName),
       where('score', '>', 0),
       orderBy('score', 'desc'),
-      limit(25),
+      limit(LEADERBOARD_MAX_ENTRIES),
     );
     const snap = await getDocs(q);
     snap.forEach((docSnap) => {
@@ -274,8 +336,7 @@ export async function fetchGlobalLeaderboard(mode: GameMode): Promise<Leaderboar
     throw error instanceof Error ? error : new Error('Unable to load global leaderboard.');
   }
 
-  liveEntries.sort((a, b) => b.score - a.score);
-  return liveEntries.slice(0, 25);
+  return dedupeTopLeaderboardEntries(liveEntries, LEADERBOARD_MAX_ENTRIES);
 }
 
 export async function clearPlayerGlobalScores(user: User): Promise<void> {

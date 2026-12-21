@@ -1,6 +1,12 @@
 import React from 'react';
 import type { User } from 'firebase/auth';
 import type { GamePhase, RunSummary } from '../game/types';
+import {
+  DEFAULT_FPS_SENSITIVITY,
+  MAX_FPS_SENSITIVITY,
+  MIN_FPS_SENSITIVITY,
+  clampFpsSensitivity,
+} from '../game/rules';
 import { TrophyIcon } from './ArcadeEmblem';
 
 interface StatusModalProps {
@@ -9,6 +15,8 @@ interface StatusModalProps {
   user: User | null;
   callsign: string;
   cloudSyncNote: string;
+  fpsSensitivity: number;
+  onChangeSensitivity: (val: number) => void;
   onResume: () => void;
   onRestart: () => void;
   onNextLevel: () => void;
@@ -23,6 +31,8 @@ export const StatusModal: React.FC<StatusModalProps> = ({
   user,
   callsign,
   cloudSyncNote,
+  fpsSensitivity,
+  onChangeSensitivity,
   onResume,
   onRestart,
   onNextLevel,
@@ -46,6 +56,60 @@ export const StatusModal: React.FC<StatusModalProps> = ({
               ARCADE PAUSED
             </div>
             <h2 className="font-display text-3xl font-bold text-[#f3efe6]">Take a Breather</h2>
+          </div>
+
+          <div className="bg-[#101319] border border-[#2e3546] rounded-md p-3.5 text-left space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="pause-fps-sensitivity"
+                className="font-mono-num text-[11px] font-bold tracking-wider text-[#9aa3b5]"
+              >
+                AIM SENSITIVITY
+              </label>
+              <div className="flex items-center gap-2">
+                <span
+                  data-testid="pause-sensitivity-value"
+                  className="font-mono-num text-xs font-bold text-[#f5b700]"
+                >
+                  {fpsSensitivity.toFixed(2)}×
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onChangeSensitivity(DEFAULT_FPS_SENSITIVITY)}
+                  className="font-mono-num text-[10px] font-bold text-[#9aa3b5] hover:text-[#f3efe6] underline underline-offset-2 cursor-pointer"
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-label="Decrease sensitivity"
+                onClick={() => onChangeSensitivity(clampFpsSensitivity(fpsSensitivity - 0.1))}
+                className="w-7 h-7 rounded bg-[#181c25] border border-[#2e3546] hover:border-[#f5b700] font-mono-num text-xs font-bold text-[#f3efe6] cursor-pointer shrink-0"
+              >
+                -
+              </button>
+              <input
+                id="pause-fps-sensitivity"
+                type="range"
+                min={MIN_FPS_SENSITIVITY}
+                max={MAX_FPS_SENSITIVITY}
+                step={0.05}
+                value={fpsSensitivity}
+                onChange={(e) => onChangeSensitivity(Number(e.target.value))}
+                className="w-full accent-[#f5b700] cursor-pointer"
+              />
+              <button
+                type="button"
+                aria-label="Increase sensitivity"
+                onClick={() => onChangeSensitivity(clampFpsSensitivity(fpsSensitivity + 0.1))}
+                className="w-7 h-7 rounded bg-[#181c25] border border-[#2e3546] hover:border-[#f5b700] font-mono-num text-xs font-bold text-[#f3efe6] cursor-pointer shrink-0"
+              >
+                +
+              </button>
+            </div>
           </div>
 
           <div className="space-y-2.5">
@@ -145,7 +209,11 @@ export const StatusModal: React.FC<StatusModalProps> = ({
               {summary.score.toLocaleString()}
             </div>
             <div className="font-mono-num text-[10px] text-[#9aa3b5] mt-0.5">
-              {summary.isNewBest ? 'NEW BEST' : `BEST ${summary.bestScore.toLocaleString()}`}
+              {!user
+                ? 'NOT SAVED'
+                : summary.isNewBest
+                  ? 'NEW BEST'
+                  : `BEST ${summary.bestScore.toLocaleString()}`}
             </div>
           </div>
 
@@ -190,7 +258,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
             </span>
           ) : (
             <>
-              <span className="text-[#9aa3b5]">Sign in with Google to post scores globally</span>
+              <span className="text-[#9aa3b5]">Guest run · Scores are not saved</span>
               <button
                 type="button"
                 onClick={onSignIn}

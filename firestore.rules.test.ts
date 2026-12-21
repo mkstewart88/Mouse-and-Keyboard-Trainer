@@ -7,10 +7,12 @@ import {
   CALLSIGN_PATTERN,
   ID_PATTERN,
   LEADERBOARD_ENTRY_KEYS,
+  LEADERBOARD_MAX_ENTRIES,
   MAX_LEVEL,
   MAX_PRECISION_METRIC,
   MAX_SCORE,
   USER_PROFILE_KEYS,
+  dedupeTopLeaderboardEntries,
   isValidCallsign,
   isValidId,
 } from './src/firebase/validation';
@@ -178,6 +180,7 @@ test('firestore.rules file contains all required collections and safety gates', 
   assert.match(rulesText, /match \/leaderboard_fps\/\{userId\}/);
   assert.match(rulesText, /request\.auth\.token\.email_verified == true/);
   assert.match(rulesText, /allow list: if resource\.data\.score > 0;/);
+  assert.match(rulesText, /request\.auth\.uid == userId && resource == null/);
   assert.equal(ID_PATTERN.source, '^[a-zA-Z0-9_\\-]+$');
   assert.equal(CALLSIGN_PATTERN.source, '^[A-Za-z0-9 _\\-]+$');
   assert.equal(CALLSIGN_MIN_LENGTH, 2);
@@ -352,4 +355,40 @@ test('Valid leaderboard create and monotonic score update are ALLOWED', () => {
     }),
     'ALLOW',
   );
+});
+
+test('Global leaderboard helper keeps one highest entry per player and caps at top 10', () => {
+  assert.equal(LEADERBOARD_MAX_ENTRIES, 10);
+
+  const sample = [
+    { id: 'd1', userId: 'u1', callsign: 'ALPHA', mode: 'target' as const, score: 5000, level: 2, precisionMetric: 90 },
+    { id: 'd2', userId: 'u1', callsign: 'ALPHA', mode: 'target' as const, score: 7800, level: 3, precisionMetric: 95 },
+    { id: 'd3', userId: 'u2', callsign: 'BRAVO', mode: 'target' as const, score: 7200, level: 3, precisionMetric: 91 },
+    { id: 'd4', userId: 'u2', callsign: 'BRAVO', mode: 'target' as const, score: 6900, level: 2, precisionMetric: 88 },
+    ...Array.from({ length: 12 }, (_, idx) => ({
+      id: `p${idx + 3}`,
+      userId: `u${idx + 3}`,
+      callsign: `PLR_${idx + 3}`,
+      mode: 'target' as const,
+      score: 1000 + idx * 450,
+      level: 1 + (idx % 4),
+      precisionMetric: 80 + (idx % 15),
+    })),
+  ];
+
+  const top = dedupeTopLeaderboardEntries(sample);
+  assert.equal(top.length, 10);
+
+  // Each userId appears at most once and retains their highest score
+  const seenUsers = new Set(top.map((entry) => entry.userId));
+  assert.equal(seenUsers.size, top.length);
+  assert.equal(top[0].userId, 'u1');
+  assert.equal(top[0].score, 7800);
+  assert.equal(top[1].userId, 'u2');
+  assert.equal(top[1].score, 7200);
+
+  // Strictly descending score ordering
+  for (let i = 1; i < top.length; i++) {
+    assert.ok(top[i - 1].score >= top[i].score);
+  }
 });

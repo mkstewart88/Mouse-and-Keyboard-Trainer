@@ -18,6 +18,7 @@ export const ID_MAX_LENGTH = 128;
 export const MAX_SCORE = 10_000_000;
 export const MAX_LEVEL = 99;
 export const MAX_PRECISION_METRIC = 100_000;
+export const LEADERBOARD_MAX_ENTRIES = 10;
 
 export const USER_PROFILE_KEYS = [
   'uid',
@@ -84,6 +85,45 @@ export function clampLevel(level: number): number {
 
 export function clampPrecisionMetric(metric: number): number {
   return Math.max(0, Math.min(MAX_PRECISION_METRIC, Math.round(metric)));
+}
+
+export interface LeaderboardEntryLike {
+  userId: string;
+  score: number;
+  level: number;
+  precisionMetric: number;
+}
+
+/**
+ * Deduplicates leaderboard records by `userId` (keeping each player's highest score),
+ * sorts descending by score/level/precision, and caps at `maxEntries` (default 10).
+ */
+export function dedupeTopLeaderboardEntries<T extends LeaderboardEntryLike>(
+  entries: readonly T[],
+  maxEntries: number = LEADERBOARD_MAX_ENTRIES,
+): T[] {
+  const bestByUser = new Map<string, T>();
+  for (const entry of entries) {
+    const key = entry.userId.trim();
+    if (!key) continue;
+    const prev = bestByUser.get(key);
+    if (
+      !prev ||
+      entry.score > prev.score ||
+      (entry.score === prev.score &&
+        (entry.level > prev.level ||
+          (entry.level === prev.level && entry.precisionMetric > prev.precisionMetric)))
+    ) {
+      bestByUser.set(key, entry);
+    }
+  }
+  return Array.from(bestByUser.values())
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (b.level !== a.level) return b.level - a.level;
+      return b.precisionMetric - a.precisionMetric;
+    })
+    .slice(0, Math.max(0, maxEntries));
 }
 
 export function leaderboardCollectionForMode(mode: GameMode): string {

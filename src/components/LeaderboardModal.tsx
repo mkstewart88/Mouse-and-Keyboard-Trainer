@@ -13,6 +13,7 @@ import { TrophyIcon } from './ArcadeEmblem';
 interface LeaderboardModalProps {
   open: boolean;
   initialMode: GameMode;
+  refreshKey?: number;
   user: User | null;
   callsign: string;
   onClose: () => void;
@@ -34,6 +35,7 @@ const MODE_TABS: { id: GameMode; label: string; metricHeader: string; formatMetr
 export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   open,
   initialMode,
+  refreshKey = 0,
   user,
   callsign,
   onClose,
@@ -82,7 +84,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, activeMode]);
+  }, [open, activeMode, refreshKey]);
 
   if (!open) return null;
 
@@ -175,7 +177,9 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
             })}
           </div>
           <span className="font-mono-num text-xs text-[#9aa3b5]">
-            Global Top 25 · Google Sign-In Required
+            {user
+              ? `Global Top 10 · Signed in as ${callsign}`
+              : 'Global Top 10 · Sign In to Save Scores'}
           </span>
         </div>
 
@@ -192,7 +196,9 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           ) : entries.length === 0 ? (
             <div className="py-12 text-center font-mono-num text-xs text-[#9aa3b5]">
               {firebaseConfigured
-                ? 'No global scores recorded yet. Sign in with Google and complete a run to claim #1.'
+                ? user
+                  ? 'No global scores recorded for this mode yet. Complete a run to claim #1!'
+                  : 'No global scores recorded yet. Play anytime as a guest, or sign in with Google to save scores.'
                 : 'Global leaderboard offline. Configure Firebase to load and post global scores.'}
             </div>
           ) : (

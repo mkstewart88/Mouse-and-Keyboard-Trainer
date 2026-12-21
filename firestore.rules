@@ -203,7 +203,7 @@ service cloud.firestore {
 
     // Global Target Blitz leaderboard (public, zero PII)
     match /leaderboard_target/{userId} {
-      allow get: if isValidId(userId) && resource.data.score > 0;
+      allow get: if isValidId(userId) && ((isSignedIn() && request.auth.uid == userId && resource == null) || (resource != null && resource.data.score > 0));
       allow list: if resource.data.score > 0;
       allow create: if isVerifiedUser()
         && isValidId(userId)
@@ -217,7 +217,7 @@ service cloud.firestore {
 
     // Global Shift Maze leaderboard (public, zero PII)
     match /leaderboard_maze/{userId} {
-      allow get: if isValidId(userId) && resource.data.score > 0;
+      allow get: if isValidId(userId) && ((isSignedIn() && request.auth.uid == userId && resource == null) || (resource != null && resource.data.score > 0));
       allow list: if resource.data.score > 0;
       allow create: if isVerifiedUser()
         && isValidId(userId)
@@ -231,7 +231,7 @@ service cloud.firestore {
 
     // Global Vector Rush leaderboard (public, zero PII)
     match /leaderboard_vector/{userId} {
-      allow get: if isValidId(userId) && resource.data.score > 0;
+      allow get: if isValidId(userId) && ((isSignedIn() && request.auth.uid == userId && resource == null) || (resource != null && resource.data.score > 0));
       allow list: if resource.data.score > 0;
       allow create: if isVerifiedUser()
         && isValidId(userId)
@@ -245,7 +245,7 @@ service cloud.firestore {
 
     // Global Crossfire leaderboard (public, zero PII)
     match /leaderboard_crossfire/{userId} {
-      allow get: if isValidId(userId) && resource.data.score > 0;
+      allow get: if isValidId(userId) && ((isSignedIn() && request.auth.uid == userId && resource == null) || (resource != null && resource.data.score > 0));
       allow list: if resource.data.score > 0;
       allow create: if isVerifiedUser()
         && isValidId(userId)
@@ -259,7 +259,7 @@ service cloud.firestore {
 
     // Global Keystone leaderboard (public, zero PII)
     match /leaderboard_keystone/{userId} {
-      allow get: if isValidId(userId) && resource.data.score > 0;
+      allow get: if isValidId(userId) && ((isSignedIn() && request.auth.uid == userId && resource == null) || (resource != null && resource.data.score > 0));
       allow list: if resource.data.score > 0;
       allow create: if isVerifiedUser()
         && isValidId(userId)
@@ -273,7 +273,7 @@ service cloud.firestore {
 
     // Global Apex Ops leaderboard (public, zero PII)
     match /leaderboard_apex/{userId} {
-      allow get: if isValidId(userId) && resource.data.score > 0;
+      allow get: if isValidId(userId) && ((isSignedIn() && request.auth.uid == userId && resource == null) || (resource != null && resource.data.score > 0));
       allow list: if resource.data.score > 0;
       allow create: if isVerifiedUser()
         && isValidId(userId)
@@ -287,7 +287,7 @@ service cloud.firestore {
 
     // Global FPS Range leaderboard (public, zero PII)
     match /leaderboard_fps/{userId} {
-      allow get: if isValidId(userId) && resource.data.score > 0;
+      allow get: if isValidId(userId) && ((isSignedIn() && request.auth.uid == userId && resource == null) || (resource != null && resource.data.score > 0));
       allow list: if resource.data.score > 0;
       allow create: if isVerifiedUser()
         && isValidId(userId)

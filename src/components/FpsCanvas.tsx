@@ -8,8 +8,11 @@ import {
   buildCrouchBunkerLayout,
   buildJumpStairPitLayout,
   canDamageFpsTarget,
+  clampFpsSensitivity,
+  computeFpsLookDelta,
   computeFpsTargetOffset,
   didPassLevel,
+  filterPointerLockDelta,
   getFpsLevelConfig,
   getFpsMovePatternForLevel,
   scoreFpsCourseCompletion,
@@ -30,6 +33,7 @@ interface FpsCanvasProps {
   phase: GamePhase;
   runNonce: number;
   bestScoreForMode: number;
+  fpsSensitivity: number;
   onHudUpdate: (hud: HudSnapshot) => void;
   onRunComplete: (summary: RunSummary) => void;
 }
@@ -42,6 +46,7 @@ interface BoxCollider {
   minZ: number;
   maxZ: number;
   walkable?: boolean;
+  playerOnly?: boolean;
 }
 
 interface TargetActor {
@@ -320,6 +325,7 @@ export const FpsCanvas: React.FC<FpsCanvasProps> = ({
   phase,
   runNonce,
   bestScoreForMode,
+  fpsSensitivity,
   onHudUpdate,
   onRunComplete,
 }) => {
@@ -328,10 +334,11 @@ export const FpsCanvas: React.FC<FpsCanvasProps> = ({
     level,
     phase,
     bestScoreForMode,
+    fpsSensitivity,
     onHudUpdate,
     onRunComplete,
   });
-  propsRef.current = { level, phase, bestScoreForMode, onHudUpdate, onRunComplete };
+  propsRef.current = { level, phase, bestScoreForMode, fpsSensitivity, onHudUpdate, onRunComplete };
 
   const reticleRef = useRef<HTMLDivElement | null>(null);
   const [dock, setDock] = useState<FpsDockState>(() => {
@@ -512,43 +519,8 @@ export const FpsCanvas: React.FC<FpsCanvasProps> = ({
       minY: number,
       maxY: number,
       d: number,
-      options?: { walkable?: boolean; crouchAccent?: boolean },
+      options?: { walkable?: boolean; crouchAccent?: boolean; playerOnly?: boolean },
     ) => {
-      const h = Math.max(0.2, maxY - minY);
-      const grp = new THREE.Group();
-      grp.position.set(cx, minY, cz);
-
-      if (minY === 0) {
-        const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.14, d + 0.2), plinthMat);
-        plinth.position.y = 0.07;
-        plinth.receiveShadow = true;
-        grp.add(plinth);
-      }
-
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(w, h - 0.12, d),
-        options?.walkable ? deckMat : wallBodyMat,
-      );
-      body.position.y = (h - 0.12) / 2;
-      body.castShadow = !isSoftwareGl;
-      body.receiveShadow = true;
-
-      const cap = new THREE.Mesh(
-        new THREE.BoxGeometry(w + 0.08, 0.12, d + 0.08),
-        options?.crouchAccent ? cyanCapMat : goldCapMat,
-      );
-      cap.position.y = h - 0.06;
-      cap.castShadow = !isSoftwareGl;
-      cap.receiveShadow = true;
-
-      const postL = new THREE.Mesh(new THREE.BoxGeometry(0.14, h, d + 0.1), steelTrimMat);
-      postL.position.set(-w / 2 + 0.07, h / 2, 0);
-      const postR = new THREE.Mesh(new THREE.BoxGeometry(0.14, h, d + 0.1), steelTrimMat);
-      postR.position.set(w / 2 - 0.07, h / 2, 0);
-
-      grp.add(body, cap, postL, postR);
-      scene.add(grp);
-      wallRayTargets.push(body, cap);
       colliders.push({
         minX: cx - w / 2,
         maxX: cx + w / 2,
@@ -557,7 +529,58 @@ export const FpsCanvas: React.FC<FpsCanvasProps> = ({
         minZ: cz - d / 2,
         maxZ: cz + d / 2,
         walkable: options?.walkable ?? false,
+        playerOnly: options?.playerOnly ?? false,
       });
+
+      if (options?.playerOnly) return;
+
+      const h = Math.max(0.2, maxY - minY);
+      const grp = new THREE.Group();
+      grp.position.set(cx, minY, cz);
+
+      // Offset base slightly above ground plane (y = 0) so meshes never Z-fight with floorMesh
+      const baseLift = minY === 0 ? 0.004 : 0;
+      const bodyH = Math.max(0.06, h - 0.12 - baseLift);
+
+      if (minY === 0 && !options?.walkable) {
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.11, d + 0.08), plinthMat);
+        plinth.position.y = 0.059;
+        plinth.receiveShadow = true;
+        grp.add(plinth);
+      }
+
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(w, bodyH, d),
+        options?.walkable ? deckMat : wallBodyMat,
+      );
+      body.position.y = baseLift + bodyH / 2;
+      body.castShadow = !isSoftwareGl;
+      body.receiveShadow = true;
+
+      // Keep cap strictly within w x d footprint so abutting walls/steps never overlap caps (zero Z-fighting)
+      const cap = new THREE.Mesh(
+        new THREE.BoxGeometry(w, 0.12, d),
+        options?.crouchAccent ? cyanCapMat : goldCapMat,
+      );
+      cap.position.y = h - 0.06;
+      cap.castShadow = !isSoftwareGl;
+      cap.receiveShadow = true;
+
+      grp.add(body, cap);
+
+      // Add proud structural edge pilasters only on freestanding midfield walls (never coplanar with body/cap)
+      if (!options?.walkable && !options?.crouchAccent && minY === 0 && w >= 2.2) {
+        const postH = Math.max(0.1, h - 0.15);
+        const postGeo = new THREE.BoxGeometry(0.14, postH, d + 0.04);
+        const postL = new THREE.Mesh(postGeo, steelTrimMat);
+        postL.position.set(-w / 2 + 0.05, 0.01 + postH / 2, 0);
+        const postR = new THREE.Mesh(postGeo, steelTrimMat);
+        postR.position.set(w / 2 - 0.05, 0.01 + postH / 2, 0);
+        grp.add(postL, postR);
+      }
+
+      scene.add(grp);
+      wallRayTargets.push(body, cap);
     };
 
     // --- PROCEDURAL LEVEL-SPECIFIC ARCHITECTURE (Wall & Cover layout changes every level!) ---
@@ -615,20 +638,21 @@ export const FpsCanvas: React.FC<FpsCanvasProps> = ({
         addBoxStructure(bx.cx, bx.cz, bx.w, bx.minY, bx.maxY, bx.d, {
           walkable: bx.walkable,
           crouchAccent: bx.crouchAccent,
+          playerOnly: bx.playerOnly,
         });
       }
-      // Subtle cyan interior ceiling strip so the recessed pocket reads crisply once crouched inside
+      // Subtle cyan interior ceiling strip mounted cleanly below the 1.34m roof
       const anchor = crouchAnchors[bi];
       const strip = new THREE.Mesh(
         new THREE.PlaneGeometry(3.4, 0.18),
         new THREE.MeshBasicMaterial({ color: 0x2ee59d }),
       );
       strip.rotation.x = Math.PI / 2;
-      strip.position.set(anchor.x + 2.1 * anchor.sideDir, 1.28, anchor.z - 2.6);
+      strip.position.set(anchor.x + 2.1 * anchor.sideDir, 1.315, anchor.z - 2.6);
       scene.add(strip);
     }
 
-    // 3. Enclosed Jump Staircase Pits (MUST jump [Space] up 3-step stairs onto 2.60m top landing!)
+    // 3. Enclosed Jump Staircase Pits (MUST jump [Space] up 3-step stairs onto 2.40m top landing!)
     const jumpAnchors: { x: number; z: number }[] = [
       { x: 14.5 * mirror, z: -5.5 },
       { x: -14.5 * mirror, z: -18.2 },
@@ -642,6 +666,7 @@ export const FpsCanvas: React.FC<FpsCanvasProps> = ({
         addBoxStructure(jb.cx, jb.cz, jb.w, jb.minY, jb.maxY, jb.d, {
           walkable: jb.walkable,
           crouchAccent: jb.crouchAccent,
+          playerOnly: jb.playerOnly,
         });
       }
     }
@@ -1386,30 +1411,54 @@ export const FpsCanvas: React.FC<FpsCanvasProps> = ({
       }
     };
 
-    let lockIgnoreUntilMs = 0;
-    const onPointerLockChange = () => {
-      const locked = document.pointerLockElement === renderer.domElement;
-      if (locked) {
-        lockIgnoreUntilMs = performance.now() + 140;
+    let wasLocked = false;
+    let lockedAtMs = 0;
+    const syncLockEntry = (locked: boolean) => {
+      if (locked && !wasLocked) {
+        wasLocked = true;
+        lockedAtMs = performance.now();
         mouseNdcX = 0;
         mouseNdcY = 0;
         if (reticleRef.current) {
           reticleRef.current.style.left = '50%';
           reticleRef.current.style.top = '50%';
         }
+      } else if (!locked && wasLocked) {
+        wasLocked = false;
       }
+    };
+    const onPointerLockChange = () => {
+      syncLockEntry(document.pointerLockElement === renderer.domElement);
     };
 
     const onMouseMove = (e: MouseEvent) => {
       if (propsRef.current.phase !== 'playing') return;
-      if (document.pointerLockElement === renderer.domElement || rightDragging) {
-        if (performance.now() < lockIgnoreUntilMs) return;
-        if (Math.abs(e.movementX) > 220 || Math.abs(e.movementY) > 220) return;
-        const dx = THREE.MathUtils.clamp(e.movementX, -75, 75);
-        const dy = THREE.MathUtils.clamp(e.movementY, -75, 75);
+      const pointerLocked = document.pointerLockElement === renderer.domElement;
+      syncLockEntry(pointerLocked);
+      if (pointerLocked || rightDragging) {
+        let rawDx = e.movementX;
+        let rawDy = e.movementY;
+        if (pointerLocked) {
+          const filtered = filterPointerLockDelta(
+            rawDx,
+            rawDy,
+            performance.now() - lockedAtMs,
+          );
+          if (!filtered) return;
+          rawDx = filtered.dx;
+          rawDy = filtered.dy;
+        }
+        const dx = pointerLocked ? rawDx : THREE.MathUtils.clamp(rawDx, -220, 220);
+        const dy = pointerLocked ? rawDy : THREE.MathUtils.clamp(rawDy, -220, 220);
         const zoomScale = combat.currentFov / BASE_FOV;
-        player.yaw -= dx * 0.0023 * zoomScale;
-        player.pitch = THREE.MathUtils.clamp(player.pitch - dy * 0.002 * zoomScale, -1.1, 1.1);
+        const { dYaw, dPitch } = computeFpsLookDelta(
+          dx,
+          dy,
+          zoomScale,
+          propsRef.current.fpsSensitivity,
+        );
+        player.yaw += dYaw;
+        player.pitch = THREE.MathUtils.clamp(player.pitch + dPitch, -1.1, 1.1);
         mouseNdcX = 0;
         mouseNdcY = 0;
         if (reticleRef.current && document.pointerLockElement === renderer.domElement) {
@@ -1485,39 +1534,43 @@ export const FpsCanvas: React.FC<FpsCanvasProps> = ({
     renderer.domElement.addEventListener('contextmenu', onContextMenu);
 
     const resize = () => {
-      const w = Math.max(1, mount.clientWidth);
-      const h = Math.max(1, mount.clientHeight);
+      const w = Math.max(1, mount.clientWidth || window.innerWidth);
+      const h = Math.max(1, mount.clientHeight || window.innerHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(w, h);
     };
     const ro = new ResizeObserver(resize);
     ro.observe(mount);
+    window.addEventListener('resize', resize);
+    document.addEventListener('fullscreenchange', resize);
     resize();
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
 
-    // Full 3D AABB collision + crouch ceiling lock + walkable jump-platform floor detection
+    // Full 3D Capsule/AABB collision + crouch ceiling lock + smooth stair landings + zero-stuck MTV pushout
     const resolvePlayerPhysics = () => {
-      const pr = 0.44;
+      const pr = 0.42;
       player.pos.x = THREE.MathUtils.clamp(player.pos.x, -18.6, 18.6);
       player.pos.z = THREE.MathUtils.clamp(player.pos.z, -39.0, 9.5);
 
-      const standHeadOffset = 1.76;
-      const crouchHeadOffset = 1.07;
+      const standHeadOffset = 1.74;
+      const crouchHeadOffset = 1.04;
 
-      // Check overhead ceiling lock (keep crouched if standing would clip a tunnel lintel)
+      // 1. Check overhead ceiling lock (keep crouched if standing would clip a bunker lintel/roof)
       let ceilingLow = false;
       for (const box of colliders) {
+        if (box.playerOnly) continue;
         if (
-          player.pos.x > box.minX - pr * 0.8 &&
-          player.pos.x < box.maxX + pr * 0.8 &&
-          player.pos.z > box.minZ - pr * 0.8 &&
-          player.pos.z < box.maxZ + pr * 0.8
+          player.pos.x > box.minX - pr * 0.75 &&
+          player.pos.x < box.maxX + pr * 0.75 &&
+          player.pos.z > box.minZ - pr * 0.75 &&
+          player.pos.z < box.maxZ + pr * 0.75
         ) {
-          if (box.minY > player.feetY + 0.5 && box.minY <= player.feetY + standHeadOffset) {
+          if (box.minY > player.feetY + 0.45 && box.minY <= player.feetY + standHeadOffset) {
             ceilingLow = true;
             break;
           }
@@ -1529,35 +1582,70 @@ export const FpsCanvas: React.FC<FpsCanvasProps> = ({
         player.crouching || player.forcedCrouch ? crouchHeadOffset : standHeadOffset;
       const playerHeadY = player.feetY + effectiveHeadOffset;
 
-      // Horizontal X/Z pushout against colliders overlapping our vertical span
-      for (const box of colliders) {
-        if (player.feetY >= box.maxY - 0.16) continue;
-        if (playerHeadY <= box.minY + 0.06) continue;
-        const closestX = THREE.MathUtils.clamp(player.pos.x, box.minX, box.maxX);
-        const closestZ = THREE.MathUtils.clamp(player.pos.z, box.minZ, box.maxZ);
-        const dx = player.pos.x - closestX;
-        const dz = player.pos.z - closestZ;
-        const distSq = dx * dx + dz * dz;
-        if (distSq < pr * pr) {
-          if (Math.abs(dx) > Math.abs(dz)) {
-            player.pos.x = player.pos.x < (box.minX + box.maxX) / 2 ? box.minX - pr : box.maxX + pr;
-          } else {
-            player.pos.z = player.pos.z < (box.minZ + box.maxZ) / 2 ? box.minZ - pr : box.maxZ + pr;
+      // 2. Smooth radial MTV horizontal pushout (3 passes prevents snagging in corners or getting stuck inside boxes)
+      for (let pass = 0; pass < 3; pass++) {
+        for (const box of colliders) {
+          // Generous top-edge tolerance for walkable stair treads prevents catching on step lips mid-jump
+          const stepSkipY = box.walkable ? player.feetY + 0.32 : player.feetY + 0.14;
+          if (stepSkipY >= box.maxY) continue;
+          if (playerHeadY <= box.minY + 0.04) continue;
+
+          const closestX = THREE.MathUtils.clamp(player.pos.x, box.minX, box.maxX);
+          const closestZ = THREE.MathUtils.clamp(player.pos.z, box.minZ, box.maxZ);
+          const dx = player.pos.x - closestX;
+          const dz = player.pos.z - closestZ;
+          const distSq = dx * dx + dz * dz;
+
+          if (distSq === 0) {
+            const penLeft = player.pos.x - box.minX;
+            const penRight = box.maxX - player.pos.x;
+            const penBack = player.pos.z - box.minZ;
+            const penFront = box.maxZ - player.pos.z;
+            const minPen = Math.min(penLeft, penRight, penBack, penFront);
+            if (minPen === penLeft) player.pos.x = box.minX - pr;
+            else if (minPen === penRight) player.pos.x = box.maxX + pr;
+            else if (minPen === penBack) player.pos.z = box.minZ - pr;
+            else player.pos.z = box.maxZ + pr;
+          } else if (distSq < pr * pr) {
+            const dist = Math.sqrt(distSq);
+            const overlap = pr - dist;
+            player.pos.x += (dx / dist) * overlap;
+            player.pos.z += (dz / dist) * overlap;
           }
         }
       }
 
-      // Compute walkable floor height beneath player feet
+      // 3. Re-clamp arena perimeter after pushouts
+      player.pos.x = THREE.MathUtils.clamp(player.pos.x, -18.6, 18.6);
+      player.pos.z = THREE.MathUtils.clamp(player.pos.z, -39.0, 9.5);
+
+      // 4. Head-bonk ceiling clamp (stops upward jump cleanly against overhead lintels without trapping)
+      for (const box of colliders) {
+        if (box.playerOnly || box.walkable) continue;
+        if (
+          player.pos.x > box.minX - pr * 0.5 &&
+          player.pos.x < box.maxX + pr * 0.5 &&
+          player.pos.z > box.minZ - pr * 0.5 &&
+          player.pos.z < box.maxZ + pr * 0.5
+        ) {
+          if (player.feetY < box.minY && player.feetY + effectiveHeadOffset > box.minY) {
+            player.feetY = Math.max(0, box.minY - effectiveHeadOffset - 0.02);
+            if (player.vy > 0) player.vy = 0;
+          }
+        }
+      }
+
+      // 5. Compute walkable floor height beneath player footprint
       let floorUnder = 0;
       for (const box of colliders) {
         if (!box.walkable) continue;
         if (
-          player.pos.x > box.minX - pr * 0.6 &&
-          player.pos.x < box.maxX + pr * 0.6 &&
-          player.pos.z > box.minZ - pr * 0.6 &&
-          player.pos.z < box.maxZ + pr * 0.6
+          player.pos.x > box.minX - pr * 0.72 &&
+          player.pos.x < box.maxX + pr * 0.72 &&
+          player.pos.z > box.minZ - pr * 0.72 &&
+          player.pos.z < box.maxZ + pr * 0.72
         ) {
-          if (box.maxY <= player.feetY + 0.4 && box.maxY > floorUnder) {
+          if (box.maxY <= player.feetY + 0.34 && box.maxY > floorUnder) {
             floorUnder = box.maxY;
           }
         }
@@ -1679,9 +1767,9 @@ export const FpsCanvas: React.FC<FpsCanvasProps> = ({
           }
         }
 
-        // Optional arrow-key look scaled by zoom
+        // Optional arrow-key look scaled by zoom and sensitivity
         const zoomScale = combat.currentFov / BASE_FOV;
-        const turnRate = 1.9 * zoomScale;
+        const turnRate = 1.9 * zoomScale * clampFpsSensitivity(propsRef.current.fpsSensitivity);
         if (heldKeys.has('arrowleft')) player.yaw += turnRate * dt;
         if (heldKeys.has('arrowright')) player.yaw -= turnRate * dt;
         if (heldKeys.has('arrowup')) {
@@ -1700,24 +1788,39 @@ export const FpsCanvas: React.FC<FpsCanvasProps> = ({
 
         const crouchingNow = player.crouching || player.forcedCrouch;
         const sprinting = heldKeys.has('shift') && !crouchingNow && activeZoom === 1;
+        let moveDx = 0;
+        let moveDz = 0;
         if (player.dashSec > 0) {
           player.dashSec = Math.max(0, player.dashSec - dt);
-          player.pos.x += player.dashVx * dt;
-          player.pos.z += player.dashVz * dt;
+          moveDx = player.dashVx * dt;
+          moveDz = player.dashVz * dt;
         } else if (_vecB.lengthSq() > 0) {
           _vecB.normalize();
           const speed = crouchingNow ? 4.6 : sprinting ? 11.4 : 7.8;
-          player.pos.addScaledVector(_vecB, speed * dt);
+          moveDx = _vecB.x * speed * dt;
+          moveDz = _vecB.z * speed * dt;
           player.walkPhase += dt * (sprinting ? 14 : 9.5);
         }
 
-        // Vertical jump / platform landing gravity
+        // Sub-stepped horizontal motion so sprints/dashes never tunnel into walls or stairs
+        const moveDist = Math.hypot(moveDx, moveDz);
+        const steps = Math.max(1, Math.ceil(moveDist / 0.2));
+        for (let s = 0; s < steps; s++) {
+          player.pos.x += moveDx / steps;
+          player.pos.z += moveDz / steps;
+          resolvePlayerPhysics();
+        }
+
+        // Vertical jump / stair landing gravity
         const floorUnder = resolvePlayerPhysics();
         if (!player.onGround || player.feetY > floorUnder + 0.01) {
           player.vy -= 21 * dt;
           player.feetY += player.vy * dt;
-          if (player.feetY <= floorUnder) {
-            player.feetY = floorUnder;
+          // Snap cleanly onto stair step if feet land within ledge step-up tolerance
+          const postLandFloor = resolvePlayerPhysics();
+          const snapTarget = Math.max(floorUnder, postLandFloor);
+          if (player.feetY <= snapTarget) {
+            player.feetY = snapTarget;
             player.vy = 0;
             player.onGround = true;
           }
@@ -1799,6 +1902,7 @@ export const FpsCanvas: React.FC<FpsCanvasProps> = ({
           g.pos.addScaledVector(g.vel, dt);
 
           for (const box of colliders) {
+            if (box.playerOnly) continue;
             if (
               g.pos.x > box.minX - 0.16 &&
               g.pos.x < box.maxX + 0.16 &&
@@ -1972,6 +2076,8 @@ export const FpsCanvas: React.FC<FpsCanvasProps> = ({
         document.exitPointerLock?.();
       }
       ro.disconnect();
+      window.removeEventListener('resize', resize);
+      document.removeEventListener('fullscreenchange', resize);
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('mouseup', onMouseUp);

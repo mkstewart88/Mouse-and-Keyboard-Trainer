@@ -2,6 +2,9 @@ import React from 'react';
 import type { User } from 'firebase/auth';
 import type { GameMode, PlayerProgress } from '../game/types';
 import {
+  MAX_FPS_SENSITIVITY,
+  MIN_FPS_SENSITIVITY,
+  clampFpsSensitivity,
   getApexLevelConfig,
   getCrossfireLevelConfig,
   getFpsLevelConfig,
@@ -28,6 +31,8 @@ interface TitleScreenProps {
   progress: PlayerProgress;
   user: User | null;
   authLoading: boolean;
+  fpsSensitivity: number;
+  onChangeSensitivity: (val: number) => void;
   onSelectMode: (mode: GameMode) => void;
   onSelectLevel: (level: number) => void;
   onStart: () => void;
@@ -92,6 +97,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   progress,
   user,
   authLoading,
+  fpsSensitivity,
+  onChangeSensitivity,
   onSelectMode,
   onSelectLevel,
   onStart,
@@ -235,8 +242,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
                 <div className="pt-1.5 border-t border-[#2e3546] flex items-center justify-between text-[11px] font-mono-num text-[#9aa3b5]">
                   <span>BEST</span>
-                  <span className={best > 0 ? 'text-[#2ee59d] font-bold' : 'text-[#9aa3b5]'}>
-                    {best > 0 ? best.toLocaleString() : '—'}
+                  <span className={user && best > 0 ? 'text-[#2ee59d] font-bold' : 'text-[#9aa3b5]'}>
+                    {user ? (best > 0 ? best.toLocaleString() : '—') : 'UNSAVED'}
                   </span>
                 </div>
               </button>
@@ -254,29 +261,72 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               {selectedConfigSummary}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {levelSlots.map((lvl) => {
-              const locked = lvl > highestUnlocked;
-              const active = lvl === selectedLevel;
-              return (
-                <button
-                  key={lvl}
-                  type="button"
-                  disabled={locked}
-                  onClick={() => onSelectLevel(lvl)}
-                  aria-label={locked ? `Level ${lvl} locked` : `Select Level ${lvl}`}
-                  className={`min-w-[44px] h-9 px-3 rounded font-mono-num text-sm font-bold border-2 transition-colors whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'bg-[#f5b700] text-[#101319] border-[#f5b700] cursor-pointer'
-                      : locked
-                        ? 'bg-[#101319] text-[#4b5468] border-[#222836] cursor-not-allowed'
-                        : 'bg-[#181c25] text-[#f3efe6] border-[#2e3546] hover:border-[#f5b700] cursor-pointer'
-                  }`}
-                >
-                  {locked ? `L${lvl} ×` : `L${lvl}`}
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {levelSlots.map((lvl) => {
+                const locked = lvl > highestUnlocked;
+                const active = lvl === selectedLevel;
+                return (
+                  <button
+                    key={lvl}
+                    type="button"
+                    disabled={locked}
+                    onClick={() => onSelectLevel(lvl)}
+                    aria-label={locked ? `Level ${lvl} locked` : `Select Level ${lvl}`}
+                    className={`min-w-[44px] h-9 px-3 rounded font-mono-num text-sm font-bold border-2 transition-colors whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-[#f5b700] text-[#101319] border-[#f5b700] cursor-pointer'
+                        : locked
+                          ? 'bg-[#101319] text-[#4b5468] border-[#222836] cursor-not-allowed'
+                          : 'bg-[#181c25] text-[#f3efe6] border-[#2e3546] hover:border-[#f5b700] cursor-pointer'
+                    }`}
+                  >
+                    {locked ? `L${lvl} ×` : `L${lvl}`}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2 bg-[#101319] border border-[#2e3546] rounded px-3 py-1.5">
+              <label
+                htmlFor="title-fps-sensitivity"
+                className="font-mono-num text-[11px] font-bold tracking-wider text-[#9aa3b5] whitespace-nowrap"
+              >
+                AIM SENS
+              </label>
+              <button
+                type="button"
+                aria-label="Decrease sensitivity"
+                onClick={() => onChangeSensitivity(clampFpsSensitivity(fpsSensitivity - 0.1))}
+                className="w-6 h-6 rounded bg-[#181c25] border border-[#2e3546] hover:border-[#f5b700] font-mono-num text-xs font-bold text-[#f3efe6] cursor-pointer shrink-0"
+              >
+                -
+              </button>
+              <input
+                id="title-fps-sensitivity"
+                type="range"
+                min={MIN_FPS_SENSITIVITY}
+                max={MAX_FPS_SENSITIVITY}
+                step={0.05}
+                value={fpsSensitivity}
+                onChange={(e) => onChangeSensitivity(Number(e.target.value))}
+                className="w-24 sm:w-28 accent-[#f5b700] cursor-pointer"
+              />
+              <button
+                type="button"
+                aria-label="Increase sensitivity"
+                onClick={() => onChangeSensitivity(clampFpsSensitivity(fpsSensitivity + 0.1))}
+                className="w-6 h-6 rounded bg-[#181c25] border border-[#2e3546] hover:border-[#f5b700] font-mono-num text-xs font-bold text-[#f3efe6] cursor-pointer shrink-0"
+              >
+                +
+              </button>
+              <span
+                data-testid="title-sensitivity-value"
+                className="font-mono-num text-xs font-bold text-[#f5b700] min-w-[42px] text-right"
+              >
+                {fpsSensitivity.toFixed(2)}×
+              </span>
+            </div>
           </div>
         </div>
 

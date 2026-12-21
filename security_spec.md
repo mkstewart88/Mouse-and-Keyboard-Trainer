@@ -8,7 +8,7 @@
 4. **Immutable Ownership & Timestamps**: `uid`/`userId`, `mode`, and `createdAt` cannot be modified after creation. `createdAt == request.time` on create; `updatedAt == request.time` on create and update.
 5. **Bounded Numeric & String Values**: `callsign` is 2–16 chars matching `^[A-Za-z0-9 _\\-]+$`. Levels are integers in `1..99`. Scores are integers in `1..10000000`. `precisionMetric` is an integer in `0..100000`.
 6. **Verified Email Mandate**: Every write operation requires `request.auth != null && request.auth.token.email_verified == true`.
-7. **Secure List Queries**: Public leaderboard list rules evaluate `resource.data.score > 0` explicitly (paired with `where('score', '>', 0), orderBy('score', 'desc'), limit(25)`).
+7. **Secure List Queries**: Public leaderboard list rules evaluate `resource.data.score > 0` explicitly (paired with `where('score', '>', 0), orderBy('score', 'desc'), limit(10)`).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 

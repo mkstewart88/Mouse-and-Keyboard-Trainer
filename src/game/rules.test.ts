@@ -9,11 +9,14 @@ import {
   buildCrouchBunkerLayout,
   buildJumpStairPitLayout,
   canDamageFpsTarget,
+  clampFpsSensitivity,
   computeErraticVelocity,
+  computeFpsLookDelta,
   computeFpsTargetOffset,
   didPassLevel,
   evaluateKeystoneInput,
   evaluateVectorInput,
+  filterPointerLockDelta,
   generateShiftingMaze,
   getApexLevelConfig,
   getCrossfireLevelConfig,
@@ -23,6 +26,7 @@ import {
   getKeystoneLevelConfig,
   getMazeLevelConfig,
   getOppositeDirection,
+  getTargetHitPitchMultiplier,
   getTargetLevelConfig,
   getTargetPopScale,
   getTargetRadiusAtAge,
@@ -44,6 +48,7 @@ import {
   scoreVectorInput,
   selectTargetKind,
   steerAsteroidTowardPlayer,
+  step2dVirtualPointer,
 } from './rules';
 
 test('Target Blitz higher levels reduce target lifetime, add archetypes, and raise pass threshold', () => {
@@ -459,8 +464,8 @@ test('FPS jump stair pit blocks all ground and mid-stair sightlines and clears f
   const nonTopViewpoints = [
     { x: 14.5, y: 1.65, z: 4.0 }, // standing on ground in front
     { x: 14.5, y: 3.33, z: -1.2 }, // max ground jump apex just outside stairs
-    { x: 14.5, y: 2.53, z: -2.7 }, // standing on Step 1
-    { x: 14.5, y: 3.39, z: -4.2 }, // standing on Step 2
+    { x: 14.5, y: 2.45, z: -2.7 }, // standing on Step 1 (0.80m)
+    { x: 14.5, y: 3.25, z: -4.2 }, // standing on Step 2 (1.60m)
     { x: 8.0, y: 3.33, z: -9.15 }, // max ground jump on left flank
     { x: 20.5, y: 3.33, z: -9.15 }, // max ground jump on right flank
     { x: 14.5, y: 3.33, z: -18.0 }, // max ground jump behind pit
@@ -476,8 +481,127 @@ test('FPS jump stair pit blocks all ground and mid-stair sightlines and clears f
     }
   }
 
-  // Standing on the 2.60m top landing (eye = 2.60 + 1.65 = 4.25m) overlooks the pit cleanly
-  const topLandingEye = { x: 14.5, y: 4.25, z: -5.85 };
+  // Standing on the 2.40m top landing (eye = 2.40 + 1.65 = 4.05m) overlooks the pit cleanly
+  const topLandingEye = { x: 14.5, y: 4.05, z: -5.85 };
   assert.equal(isSegmentBlockedByBoxes(topLandingEye, t, pit.boxes), false);
+
+  // Player-only containment volume spans full pit footprint (14.5-2.35..14.5+2.35, -5.5-6.05..-5.5-1.05) up to 8m
+  const barrier = pit.boxes.find((b) => b.playerOnly);
+  assert.ok(barrier);
+  assert.ok(barrier.w >= 4.7 && barrier.d >= 5.0 && barrier.minY === 0 && barrier.maxY >= 8.0);
 });
+
+test('FPS crouch bunker and jump pit boxes have zero overlapping 3D volumes (no Z-fighting)', () => {
+  const layouts = [
+    buildCrouchBunkerLayout(-15.2, -4.8, 1).boxes,
+    buildCrouchBunkerLayout(15.2, -16.8, -1).boxes,
+    buildJumpStairPitLayout(14.5, -5.5).boxes,
+  ];
+  for (const boxes of layouts) {
+    const visible = boxes.filter((b) => !b.playerOnly);
+    for (let i = 0; i < visible.length; i++) {
+      for (let j = i + 1; j < visible.length; j++) {
+        const a = visible[i];
+        const b = visible[j];
+        const ox = Math.min(a.cx + a.w / 2, b.cx + b.w / 2) - Math.max(a.cx - a.w / 2, b.cx - b.w / 2);
+        const oy = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
+        const oz = Math.min(a.cz + a.d / 2, b.cz + b.d / 2) - Math.max(a.cz - a.d / 2, b.cz - b.d / 2);
+        assert.ok(
+          ox <= 1e-6 || oy <= 1e-6 || oz <= 1e-6,
+          `Boxes ${i} and ${j} overlap in 3D (${ox}, ${oy}, ${oz})`,
+        );
+      }
+    }
+  }
+});
+
+test('FPS sensitivity helper clamps bounds, snaps 0.05 steps, and scales look deltas cleanly', () => {
+  assert.equal(clampFpsSensitivity(Number.NaN), 1.0);
+  assert.equal(clampFpsSensitivity(0.01), 0.2);
+  assert.equal(clampFpsSensitivity(9.5), 3.0);
+  assert.equal(clampFpsSensitivity(1.37), 1.35);
+
+  const base = computeFpsLookDelta(100, -50, 1, 1.0);
+  const doubled = computeFpsLookDelta(100, -50, 1, 2.0);
+  const zoomed = computeFpsLookDelta(100, -50, 0.5, 2.0);
+  assert.ok(Math.abs(doubled.dYaw - base.dYaw * 2) < 1e-9);
+  assert.ok(Math.abs(doubled.dPitch - base.dPitch * 2) < 1e-9);
+  assert.ok(Math.abs(zoomed.dYaw - base.dYaw) < 1e-9);
+});
+
+test('2D virtual pointer scales mouse deltas by aim sensitivity and clamps inside canvas bounds', () => {
+  const half = step2dVirtualPointer(640, 360, 40, -20, 1280, 720, 0.5);
+  assert.deepEqual(half, { x: 660, y: 350 });
+
+  const oneX = step2dVirtualPointer(640, 360, 40, -20, 1280, 720, 1.0);
+  assert.deepEqual(oneX, { x: 680, y: 340 });
+
+  const fast = step2dVirtualPointer(640, 360, 40, -20, 1280, 720, 2.5);
+  assert.deepEqual(fast, { x: 740, y: 310 });
+
+  const clampedHigh = step2dVirtualPointer(1260, 700, 100, 100, 1280, 720, 3.0);
+  assert.deepEqual(clampedHigh, { x: 1278, y: 718 });
+
+  const clampedLow = step2dVirtualPointer(12, 12, -100, -100, 1280, 720, 2.0);
+  assert.deepEqual(clampedLow, { x: 2, y: 2 });
+});
+
+test('Pointer lock delta filter drops settle-window events and OS warp spikes while preserving fast flicks', () => {
+  assert.equal(filterPointerLockDelta(20, -10, 0), null);
+  assert.equal(filterPointerLockDelta(20, -10, 139), null);
+  assert.equal(filterPointerLockDelta(520, 0, 200), null);
+  assert.equal(filterPointerLockDelta(0, -450, 200), null);
+  assert.equal(filterPointerLockDelta(0, 0, 200), null);
+  assert.equal(filterPointerLockDelta(Number.NaN, 5, 200), null);
+
+  assert.deepEqual(filterPointerLockDelta(24, -12, 140), { dx: 24, dy: -12 });
+  assert.deepEqual(filterPointerLockDelta(280, -240, 250), { dx: 280, dy: -240 });
+});
+
+test('2D virtual pointer scales constant hand speed strictly linearly across speeds below and above 1.0 without edge spikes', () => {
+  const speeds = [0.2, 0.35, 0.5, 0.75, 0.9, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0];
+  for (const sens of speeds) {
+    let x = 100;
+    let y = 100;
+    const stepX = 12;
+    const stepY = 8;
+    const deltasX: number[] = [];
+    const deltasY: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      const next = step2dVirtualPointer(x, y, stepX, stepY, 1920, 1080, sens);
+      deltasX.push(next.x - x);
+      deltasY.push(next.y - y);
+      x = next.x;
+      y = next.y;
+    }
+    const expectedDx = stepX * sens;
+    const expectedDy = stepY * sens;
+    for (let i = 0; i < deltasX.length; i++) {
+      assert.ok(
+        Math.abs(deltasX[i] - expectedDx) < 1e-9,
+        `Expected constant step dx=${expectedDx} at sens=${sens}, got ${deltasX[i]} on step ${i}`,
+      );
+      assert.ok(
+        Math.abs(deltasY[i] - expectedDy) < 1e-9,
+        `Expected constant step dy=${expectedDy} at sens=${sens}, got ${deltasY[i]} on step ${i}`,
+      );
+    }
+  }
+});
+
+test('Target hit audio pitch multiplier climbs monotonically and holds at peak without wrapping on streaks 8+', () => {
+  let prev = 0;
+  for (let s = 1; s <= 20; s++) {
+    const mult = getTargetHitPitchMultiplier(s);
+    assert.ok(mult >= prev, `Expected pitch at streak ${s} (${mult}) >= previous (${prev})`);
+    prev = mult;
+  }
+  assert.equal(getTargetHitPitchMultiplier(1), 1);
+  assert.equal(getTargetHitPitchMultiplier(8), 2);
+  assert.equal(getTargetHitPitchMultiplier(15), 2);
+});
+
+
+
+
 

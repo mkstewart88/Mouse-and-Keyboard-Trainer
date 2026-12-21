@@ -1,4 +1,5 @@
 import type { GameMode, GamePhase } from './types';
+import { getTargetHitPitchMultiplier } from './rules';
 
 function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
@@ -558,31 +559,29 @@ class ArcadeAudioEngine {
     this.playNoiseBurst(0.032, 0.025, 'bandpass', 1400, { q: 1.4 });
   }
 
-  // Crisp, tactile modern hit feedback — warm chime + muted click snap
+  // Crisp, tactile modern hit feedback — climbs smoothly with streak and holds at peak until a miss
   public playTargetHit(zone: 'BULLSEYE' | 'INNER' | 'OUTER', streak: number): void {
-    const pentatonic = [0, 2, 4, 7, 9, 12, 14, 16];
-    const semi = pentatonic[Math.min(pentatonic.length - 1, Math.max(0, streak % pentatonic.length))];
-    const boost = Math.pow(2, semi / 12);
+    const boost = getTargetHitPitchMultiplier(streak);
 
     // Subtle percussive transient click
     this.playNoiseBurst(0.024, 0.09, 'bandpass', 2200, { q: 1.2 });
 
     if (zone === 'BULLSEYE') {
-      this.playFilteredTone(this.jitter(523.25 * Math.min(1.5, boost), 0.015), 0.16, 'sine', 0.16, {
+      this.playFilteredTone(this.jitter(523.25 * boost, 0.015), 0.16, 'sine', 0.16, {
         filterHz: 3400,
       });
-      this.playFilteredTone(this.jitter(783.99 * Math.min(1.5, boost), 0.015), 0.2, 'triangle', 0.11, {
+      this.playFilteredTone(this.jitter(783.99 * boost, 0.015), 0.2, 'triangle', 0.11, {
         filterHz: 2600,
         delaySec: 0.03,
       });
       this.playFilteredTone(150, 0.06, 'sine', 0.14, { endFreq: 72 });
     } else if (zone === 'INNER') {
-      this.playFilteredTone(this.jitter(392 * Math.min(1.5, boost), 0.02), 0.12, 'triangle', 0.13, {
+      this.playFilteredTone(this.jitter(392 * boost, 0.02), 0.12, 'triangle', 0.13, {
         filterHz: 2200,
       });
       this.playFilteredTone(135, 0.055, 'sine', 0.1, { endFreq: 68 });
     } else {
-      this.playFilteredTone(this.jitter(293.66 * Math.min(1.4, boost), 0.025), 0.09, 'sine', 0.11, {
+      this.playFilteredTone(this.jitter(293.66 * boost, 0.025), 0.09, 'sine', 0.11, {
         endFreq: 240,
         filterHz: 1400,
       });

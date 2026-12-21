@@ -47,11 +47,12 @@ Input Arcade is a browser-based retro arcade skill trainer built to help players
 
 | Action | Input |
 | :--- | :--- |
-| Aim & Shoot (Target Blitz, Crossfire, Apex Ops, FPS Range) | Mouse Move + Left Click (Click canvas in FPS Range for Pointer Lock, or cursor/Arrow look) |
+| Aim & Shoot (Target Blitz, Crossfire, Apex Ops, FPS Range) | Mouse Move + Left Click (Click canvas to engage Pointer Lock; Arrow look also supported in FPS Range) |
 | Move / Strafe / Directional Input | `W`, `A`, `S`, `D` (or Arrow Keys in 2D modes) |
 | Action Keys (Keystone) | `SPACE`, `SHIFT`, `E`, `Q`, `F`, `C`, `G`, `V` |
 | Tactical Abilities (Apex Ops) | `SHIFT` Dash · `SPACE` Pulse · `E` Reload · `Q` EMP · `F` Hack · `C` Focus |
 | FPS Range Kit | `1`–`3` Switch Weapon · `Scroll` / `RMB` / `Z` Sniper Zoom · `R` Reload · `SPACE` Jump · `C` Crouch · `SHIFT` Sprint · `Q` Sonar · `F` Dash · `G` Frag · `E` Breach |
+| Aim Sensitivity (All Mouse Modes) | Adjustable `0.20×`–`3.00×` slider on Title Screen and Pause (`P` / `Esc`) menu (Target Blitz, Crossfire, Apex Ops, FPS Range) |
 | Start Selected Level (Title) | `Enter` or `Space` |
 | Pause / Resume | `P` or `Escape` |
 | Restart Current Level | `R` (outside active FPS Range reload; use HUD button while in FPS Range) |
@@ -60,13 +61,13 @@ Input Arcade is a browser-based retro arcade skill trainer built to help players
 
 ## Global Leaderboards & Accounts
 
-- Global rankings are separated by mode (`Target Blitz`, `Shift Maze`, `Vector Rush`, `Crossfire`, `Keystone`, `Apex Ops`, `FPS Range`) and populated exclusively by verified Google Sign-In players.
-- Sign in with Google to save unlocked level progress, customize a 2–16 character arcade callsign, submit personal-best runs to Cloud Firestore, or clear your own posted global records.
-- Guest players can play all modes locally with `localStorage` persistence and browse live global standings.
+- Global rankings are separated by mode (`Target Blitz`, `Shift Maze`, `Vector Rush`, `Crossfire`, `Keystone`, `Apex Ops`, `FPS Range`) and show the top 10 personal-best player scores per game, with each verified Google account represented at most once by its highest score.
+- Sign in with Google to save unlocked level progress, load your personal bests across devices, customize a 2–16 character arcade callsign, submit personal-best runs to Cloud Firestore, or clear your own posted global records.
+- Players can play any mode freely without signing in as a guest (and browse live global standings), though guest scores are not saved.
 
 ## Quick Start (Play Locally)
 
-Input Arcade is a browser-based game built with React, TypeScript, Vite, Canvas2D, and Three.js. No API keys or Firebase account are required to play locally.
+Input Arcade is a browser-based game built with React, TypeScript, Vite, Canvas2D, and Three.js. No API keys or Firebase account are required to play locally as a guest.
 
 ```bash
 git clone <your-repo-url>
@@ -75,7 +76,7 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed in your terminal (default: `http://localhost:3000`). Progress and personal bests save automatically in `localStorage`.
+Open the local URL printed in your terminal (default: `http://localhost:3000`). Sign in with Google when Firebase is configured to save scores and unlock levels.
 
 ### Optional: Connecting Your Own Firebase Leaderboards
 
